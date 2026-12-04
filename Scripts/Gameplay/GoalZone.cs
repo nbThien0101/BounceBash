@@ -103,6 +103,7 @@ public partial class GoalZone : Node2D
                     FeedbackEmitted?.Invoke(
                         $"{player.PlayerTag} rời Đích — đặt lại {Tuning.GoalHoldTimeSeconds:0}s!",
                         new Color("f4a261"));
+                    GameSession.Instance.Audio?.PlayGoalCue("reset");
                 }
                 player.PersonalGoalTimer = Tuning.GoalHoldTimeSeconds;
             }
@@ -122,7 +123,7 @@ public partial class GoalZone : Node2D
             if (occupants.Count > 0)
             {
                 Winner = occupants[0];
-                GameSession.Instance.PlaySfx("sfx_victory", 1.0f, 0.9f);
+                GameSession.Instance.Audio?.PlayGoalCue("victory");
             }
             QueueRedraw();
             return;
@@ -133,19 +134,25 @@ public partial class GoalZone : Node2D
         {
             IsContested = false;
             CurrentHolder = occupants[0];
+            int prevWholeSec = Mathf.CeilToInt(CurrentHolder.PersonalGoalTimer);
             CurrentHolder.PersonalGoalTimer = Mathf.Max(0f, CurrentHolder.PersonalGoalTimer - dt);
+            int curWholeSec = Mathf.CeilToInt(CurrentHolder.PersonalGoalTimer);
 
             if (_lastHolder != CurrentHolder)
             {
                 string label = CurrentHolder.IsBot ? $"{CurrentHolder.PlayerTag} (BOT)" : CurrentHolder.PlayerTag;
                 FeedbackEmitted?.Invoke($"{label} đang giữ Đích! ({CurrentHolder.PersonalGoalTimer:0.0}s)", CurrentHolder.TagColor);
-                GameSession.Instance.PlaySfx("sfx_item", 1.05f, 0.5f);
+                GameSession.Instance.Audio?.PlayGoalCue("tick");
+            }
+            else if (curWholeSec < prevWholeSec && curWholeSec > 0)
+            {
+                GameSession.Instance.Audio?.PlayGoalCue("tick");
             }
 
             if (CurrentHolder.PersonalGoalTimer <= 0f)
             {
                 Winner = CurrentHolder;
-                GameSession.Instance.PlaySfx("sfx_victory", 1.0f, 0.9f);
+                GameSession.Instance.Audio?.PlayGoalCue("victory");
             }
         }
         else if (occupants.Count >= 2)
@@ -156,7 +163,7 @@ public partial class GoalZone : Node2D
             if (!_wasContested)
             {
                 FeedbackEmitted?.Invoke("TRANH CHẤP TẠI ĐÍCH! (Đồng hồ tạm dừng)", new Color("ff595e"));
-                GameSession.Instance.PlaySfx("sfx_bounce", 0.85f, 0.6f);
+                GameSession.Instance.Audio?.PlayGoalCue("contested");
             }
         }
         else

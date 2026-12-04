@@ -37,6 +37,7 @@ public partial class MapAssembler : Node2D
     {
         foreach (Node child in GetChildren())
         {
+            RemoveChild(child);
             child.QueueFree();
         }
         ActiveModules.Clear();
@@ -81,10 +82,10 @@ public partial class MapAssembler : Node2D
         }
 
         // Stitch seam edges between Sector 0 Exit -> Sector 1 Entry and Sector 1 Exit -> Sector 2 Entry
-        AllNavEdges.Add(new SectorNavEdge("S0_EXIT", "S1_ENTRY", NavEdgeAction.Jump, 1, 0.45f, 1.0f, -18f));
-        AllNavEdges.Add(new SectorNavEdge("S0_EXIT", "S1_ENTRY", NavEdgeAction.Jump, -1, 0.45f, 1.0f, 18f));
-        AllNavEdges.Add(new SectorNavEdge("S1_EXIT", "S2_ENTRY", NavEdgeAction.Jump, 1, 0.45f, 1.0f, -18f));
-        AllNavEdges.Add(new SectorNavEdge("S1_EXIT", "S2_ENTRY", NavEdgeAction.Jump, -1, 0.45f, 1.0f, 18f));
+        AllNavEdges.Add(new SectorNavEdge("S0_EXIT", "S1_ENTRY", NavEdgeAction.Jump, 1, 0.42f, 1.0f, -24f));
+        AllNavEdges.Add(new SectorNavEdge("S0_EXIT", "S1_ENTRY", NavEdgeAction.Jump, -1, 0.42f, 1.0f, 24f));
+        AllNavEdges.Add(new SectorNavEdge("S1_EXIT", "S2_ENTRY", NavEdgeAction.Jump, 1, 0.42f, 1.0f, -24f));
+        AllNavEdges.Add(new SectorNavEdge("S1_EXIT", "S2_ENTRY", NavEdgeAction.Jump, -1, 0.42f, 1.0f, 24f));
 
         TowerTopY = -3.0f * SectorModule.SectorHeight;
 
@@ -158,184 +159,246 @@ public partial class MapAssembler : Node2D
     }
 
     /// <summary>
-    /// A1 · Rừng - Lối rễ (Nhập môn) — GDD Figure 1.4-02 Left.
+    /// A1 · Rừng0 - Lối rễ (Nhập môn — TV1 Owner M-F0) — GDD v1.0.1 Figure 1.4-02 Left:
+    /// Wide starting camp (E), approachable zig-zag rhythm (S1 -> S2 -> F -> R -> S3 -> S4 -> S5 -> X),
+    /// wide resting bough R, recovery catch F, first optional bounce wall W, and off-route item branch.
+    /// Zero unintended overhangs; verified end-to-end with real controller physics & Bot AI.
     /// </summary>
     private static void BuildJungleTier0(SectorModule mod)
     {
-        mod.DisplayTitle = "A1 · Rừng - Lối rễ (Nhập môn)";
+        mod.DisplayTitle = "Rừng0 · Lối rễ (Nhập môn)";
         mod.Theme = SectorTheme.Jungle;
         mod.DifficultyTier = 0;
 
-        mod.AddPlatform(320f, -32f, 340f, 24f);
-        mod.AddPlatform(165f, -125f, 140f, 16f);
-        mod.AddPlatform(475f, -155f, 140f, 16f);
-        mod.AddPlatform(310f, -250f, 130f, 16f);
-        mod.AddBounceWall(560f, -390f, 24f, 150f);
-        mod.AddPlatform(175f, -350f, 145f, 16f);
-        mod.AddPlatform(455f, -435f, 120f, 16f);
-        mod.AddItemCandidate(465f, -460f, ItemEffectType.KineticNullifier);
-        mod.AddPlatform(205f, -535f, 135f, 16f);
-        mod.AddItemCandidate(170f, -560f, ItemEffectType.Recovery);
-        mod.AddPlatform(430f, -620f, 125f, 16f);
-        mod.AddPlatform(320f, -700f, 150f, 16f);
+        // Entry / Starting Camp wide floor
+        mod.AddPlatform(320f, -32f, 340f, 24f, registerRespawn: true, labelTag: "E");
 
-        // Navigation graph for Bot AI
+        // Lower learning steps (generous landing width, zero overhang)
+        mod.AddPlatform(164f, -120f, 144f, 16f, registerRespawn: true, labelTag: "S1");
+        mod.AddPlatform(350f, -208f, 144f, 16f, registerRespawn: true, labelTag: "S2");
+
+        // Right recovery catch F + First Bounce Wall W teaching optional wall-bounce bank shot
+        mod.AddPlatform(516f, -292f, 126f, 16f, registerRespawn: true, isRecoveryLedge: true, labelTag: "F");
+        mod.AddBounceWall(586f, -456f, 20f, 152f, labelTag: "W");
+
+        // Central wide resting bough R
+        mod.AddPlatform(350f, -380f, 156f, 16f, registerRespawn: true, isRecoveryLedge: true, labelTag: "R");
+
+        // Upper climb + Off-route right item branch (B)
+        mod.AddPlatform(168f, -468f, 140f, 16f, registerRespawn: true, labelTag: "S3");
+        mod.AddPlatform(508f, -468f, 100f, 16f, registerRespawn: true, labelTag: "B_ITEM");
+        mod.AddItemCandidate(508f, -492f, ItemEffectType.KineticNullifier);
+
+        mod.AddPlatform(352f, -556f, 136f, 16f, registerRespawn: true, labelTag: "S4");
+        mod.AddItemCandidate(352f, -580f, ItemEffectType.Recovery);
+
+        mod.AddPlatform(184f, -634f, 128f, 16f, registerRespawn: true, labelTag: "S5");
+
+        // Standardized Exit platform at X=320
+        mod.AddPlatform(320f, -700f, 150f, 16f, registerRespawn: true, labelTag: "X");
+
+        // Complete Directed Navigation Graph for Bot AI (ASS2 Section 8 TV1)
         mod.AddNavNode("ENTRY", 320f, -32f, 340f, NavNodeKind.Entry);
-        mod.AddNavNode("P1L", 165f, -125f, 140f, NavNodeKind.Climb);
-        mod.AddNavNode("P1R", 475f, -155f, 140f, NavNodeKind.Climb);
-        mod.AddNavNode("P2C", 310f, -250f, 130f, NavNodeKind.Rest);
-        mod.AddNavNode("P3L", 175f, -350f, 145f, NavNodeKind.Climb);
-        mod.AddNavNode("P3R", 455f, -435f, 120f, NavNodeKind.Item);
-        mod.AddNavNode("P4L", 205f, -535f, 135f, NavNodeKind.Climb);
-        mod.AddNavNode("P5R", 430f, -620f, 125f, NavNodeKind.Climb);
+        mod.AddNavNode("S1", 164f, -120f, 144f, NavNodeKind.Climb);
+        mod.AddNavNode("S2", 350f, -208f, 144f, NavNodeKind.Climb);
+        mod.AddNavNode("F", 516f, -292f, 126f, NavNodeKind.RecoveryF);
+        mod.AddNavNode("R", 350f, -380f, 156f, NavNodeKind.Rest);
+        mod.AddNavNode("S3", 168f, -468f, 140f, NavNodeKind.Climb);
+        mod.AddNavNode("S4", 352f, -556f, 136f, NavNodeKind.Climb);
+        mod.AddNavNode("S5", 184f, -634f, 128f, NavNodeKind.Climb);
         mod.AddNavNode("EXIT", 320f, -700f, 150f, NavNodeKind.Exit);
 
-        mod.AddNavEdge("ENTRY", "P1L", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -60f);
-        mod.AddNavEdge("ENTRY", "P1R", NavEdgeAction.Jump, 1, 0.90f, 1.2f, 60f);
-        mod.AddNavEdge("P1L", "P2C", NavEdgeAction.Jump, 1, 0.85f, 1.0f, 25f);
-        mod.AddNavEdge("P1R", "P2C", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -25f);
-        mod.AddNavEdge("P2C", "P3L", NavEdgeAction.Jump, -1, 0.80f, 1.0f, -25f);
-        mod.AddNavEdge("P3L", "P3R", NavEdgeAction.Jump, 1, 0.78f, 1.2f, 35f);
-        mod.AddNavEdge("P3R", "P4L", NavEdgeAction.Jump, -1, 0.82f, 1.0f, -30f);
-        mod.AddNavEdge("P4L", "P5R", NavEdgeAction.Jump, 1, 0.82f, 1.0f, 30f);
-        mod.AddNavEdge("P5R", "EXIT", NavEdgeAction.Jump, -1, 0.72f, 1.0f, -20f);
+        mod.AddNavEdge("ENTRY", "S1", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -15f);
+        mod.AddNavEdge("S1", "S2", NavEdgeAction.Jump, 1, 0.78f, 1.0f, 36f);
+        mod.AddNavEdge("S2", "F", NavEdgeAction.Jump, 1, 0.76f, 1.0f, 28f);
+        mod.AddNavEdge("F", "R", NavEdgeAction.RecoveryReturn, -1, 0.78f, 1.0f, -26f);
+        mod.AddNavEdge("R", "S3", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -40f);
+        mod.AddNavEdge("S3", "S4", NavEdgeAction.Jump, 1, 0.78f, 1.0f, 40f);
+        mod.AddNavEdge("S4", "S5", NavEdgeAction.Jump, -1, 0.72f, 1.0f, -34f);
+        mod.AddNavEdge("S5", "EXIT", NavEdgeAction.Jump, 1, 0.66f, 1.0f, 12f);
     }
 
     /// <summary>
-    /// A2 · Rừng - Vòm tán (Thử thách) — GDD Figure 1.4-02 Right.
+    /// A2 · Rừng1 - Vòm tán (Thử thách — TV1 Owner M-F1) — GDD v1.0.1 Figure 1.4-02 Right:
+    /// Narrower canopy ledges, fast main route vs off-route item branches (B1/B2), ambush perch (P),
+    /// right bounce wall (W), recovery catch (F). Mossy platforms are visual only (NO slippery L per GDD 1.4.2).
     /// </summary>
     private static void BuildJungleTier1(SectorModule mod)
     {
-        mod.DisplayTitle = "A2 · Rừng - Vòm tán (Thử thách)";
+        mod.DisplayTitle = "Rừng1 · Vòm tán (Thử thách)";
         mod.Theme = SectorTheme.Jungle;
         mod.DifficultyTier = 1;
 
-        mod.AddPlatform(320f, -32f, 160f, 16f);
-        mod.AddBounceWall(320f, -310f, 28f, 210f);
-        mod.AddPlatform(485f, -125f, 120f, 16f);
-        mod.AddPlatform(155f, -150f, 120f, 16f);
-        mod.AddPlatform(460f, -235f, 110f, 16f);
-        mod.AddPlatform(310f, -330f, 115f, 16f);
-        mod.AddPlatform(125f, -385f, 100f, 16f);
-        mod.AddItemCandidate(125f, -410f, ItemEffectType.KineticNullifier);
-        mod.AddPlatform(485f, -430f, 115f, 16f);
-        mod.AddItemCandidate(510f, -455f, ItemEffectType.Recovery);
-        mod.AddPlatform(200f, -520f, 115f, 16f);
-        mod.AddItemCandidate(200f, -545f, ItemEffectType.DirectionLock, -1);
-        mod.AddPlatform(440f, -610f, 115f, 16f);
-        mod.AddPlatform(320f, -700f, 150f, 16f);
+        // Standardized Entry platform
+        mod.AddPlatform(320f, -32f, 160f, 16f, registerRespawn: true, labelTag: "E");
+
+        // Fast left-center climb vs off-route right item branch (B1)
+        mod.AddPlatform(172f, -120f, 108f, 16f, registerRespawn: true, labelTag: "S1");
+        mod.AddPlatform(488f, -140f, 96f, 16f, registerRespawn: true, labelTag: "B1_ITEM");
+        mod.AddItemCandidate(488f, -164f, ItemEffectType.Recovery);
+
+        mod.AddPlatform(348f, -208f, 108f, 16f, registerRespawn: true, labelTag: "S2");
+        mod.AddPlatform(512f, -296f, 106f, 16f, registerRespawn: true, isRecoveryLedge: true, labelTag: "F");
+        mod.AddPlatform(340f, -384f, 116f, 16f, registerRespawn: true, isRecoveryLedge: true, labelTag: "R");
+
+        // Upper canopy split: Left main S3 + off-route far-left Buff branch B2 + right ambush perch P & bounce wall W
+        mod.AddPlatform(174f, -472f, 104f, 16f, registerRespawn: true, labelTag: "S3");
+        mod.AddPlatform(72f, -542f, 64f, 14f, registerRespawn: false, labelTag: "B2_BUFF");
+        mod.AddItemCandidate(72f, -566f, ItemEffectType.KineticNullifier);
+
+        mod.AddPlatform(516f, -496f, 92f, 16f, registerRespawn: true, labelTag: "P_AMBUSH");
+        mod.AddItemCandidate(516f, -520f, ItemEffectType.DirectionLock, -1);
+        mod.AddBounceWall(586f, -630f, 20f, 152f, labelTag: "W");
+
+        mod.AddPlatform(342f, -558f, 104f, 16f, registerRespawn: true, labelTag: "S4");
+        mod.AddPlatform(496f, -632f, 104f, 16f, registerRespawn: true, labelTag: "S5");
+
+        // Standardized Exit platform at X=320
+        mod.AddPlatform(320f, -700f, 150f, 16f, registerRespawn: true, labelTag: "X");
 
         mod.AddNavNode("ENTRY", 320f, -32f, 160f, NavNodeKind.Entry);
-        mod.AddNavNode("P1R", 485f, -125f, 120f, NavNodeKind.Climb);
-        mod.AddNavNode("P1L", 155f, -150f, 120f, NavNodeKind.Climb);
-        mod.AddNavNode("P2R", 460f, -235f, 110f, NavNodeKind.Climb);
-        mod.AddNavNode("P3C", 310f, -330f, 115f, NavNodeKind.Rest);
-        mod.AddNavNode("P4L", 125f, -385f, 100f, NavNodeKind.Item);
-        mod.AddNavNode("P4R", 485f, -430f, 115f, NavNodeKind.Climb);
-        mod.AddNavNode("P5L", 200f, -520f, 115f, NavNodeKind.Climb);
-        mod.AddNavNode("P6R", 440f, -610f, 115f, NavNodeKind.Climb);
+        mod.AddNavNode("S1", 172f, -120f, 108f, NavNodeKind.Climb);
+        mod.AddNavNode("S2", 348f, -208f, 108f, NavNodeKind.Climb);
+        mod.AddNavNode("F", 512f, -296f, 106f, NavNodeKind.RecoveryF);
+        mod.AddNavNode("R", 340f, -384f, 116f, NavNodeKind.Rest);
+        mod.AddNavNode("S3", 174f, -472f, 104f, NavNodeKind.Climb);
+        mod.AddNavNode("S4", 342f, -558f, 104f, NavNodeKind.Climb);
+        mod.AddNavNode("S5", 496f, -632f, 104f, NavNodeKind.Climb);
         mod.AddNavNode("EXIT", 320f, -700f, 150f, NavNodeKind.Exit);
 
-        mod.AddNavEdge("ENTRY", "P1R", NavEdgeAction.Jump, 1, 0.82f, 1.0f, 40f);
-        mod.AddNavEdge("ENTRY", "P1L", NavEdgeAction.Jump, -1, 0.88f, 1.2f, -40f);
-        mod.AddNavEdge("P1R", "P2R", NavEdgeAction.Jump, -1, 0.80f, 1.0f, 20f);
-        mod.AddNavEdge("P2R", "P3C", NavEdgeAction.Jump, -1, 0.80f, 1.0f, -20f);
-        mod.AddNavEdge("P3C", "P4R", NavEdgeAction.Jump, 1, 0.82f, 1.0f, 25f);
-        mod.AddNavEdge("P3C", "P4L", NavEdgeAction.Jump, -1, 0.65f, 1.3f, -25f);
-        mod.AddNavEdge("P4L", "P5L", NavEdgeAction.Jump, 1, 0.92f, 1.2f, 20f);
-        mod.AddNavEdge("P4R", "P5L", NavEdgeAction.Jump, -1, 0.85f, 1.0f, -35f);
-        mod.AddNavEdge("P5L", "P6R", NavEdgeAction.Jump, 1, 0.82f, 1.0f, 30f);
-        mod.AddNavEdge("P6R", "EXIT", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -20f);
+        mod.AddNavEdge("ENTRY", "S1", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -4f);
+        mod.AddNavEdge("S1", "S2", NavEdgeAction.Jump, 1, 0.78f, 1.0f, 32f);
+        mod.AddNavEdge("S2", "F", NavEdgeAction.Jump, 1, 0.78f, 1.0f, 22f);
+        mod.AddNavEdge("F", "R", NavEdgeAction.RecoveryReturn, -1, 0.78f, 1.0f, -28f);
+        mod.AddNavEdge("R", "S3", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -24f);
+        mod.AddNavEdge("S3", "S4", NavEdgeAction.Jump, 1, 0.78f, 1.0f, 24f);
+        mod.AddNavEdge("S4", "S5", NavEdgeAction.Jump, 1, 0.72f, 1.0f, 24f);
+        mod.AddNavEdge("S5", "EXIT", NavEdgeAction.Jump, -1, 0.68f, 1.0f, -40f);
     }
 
     /// <summary>
-    /// B1 · Đá cổ - Hành lang vọng (Nhập môn) — GDD Figure 1.4-03 Left.
+    /// B1 · Núi0 - Hành lang đá (Nhập môn — TV2 Owner M-M0) — GDD v1.0.1 Figure 1.4-03 Left:
+    /// Scattered stone ledges with readable rhythm, frequent resting ledges (R), introduces bounce wall (W)
+    /// and first Low-Friction slippery stone ledge (L) protected by recovery ledge (F) underneath.
     /// </summary>
     private static void BuildRockTier0(SectorModule mod)
     {
-        mod.DisplayTitle = "B1 · Đá cổ - Hành lang vọng (Nhập môn)";
+        mod.DisplayTitle = "Núi0 · Hành lang đá (Nhập môn)";
         mod.Theme = SectorTheme.Rock;
         mod.DifficultyTier = 0;
 
-        mod.AddPlatform(320f, -32f, 340f, 24f);
-        mod.AddPlatform(155f, -130f, 135f, 16f);
-        mod.AddPlatform(485f, -130f, 135f, 16f);
-        mod.AddBounceWall(260f, -255f, 130f, 24f);
-        mod.AddPlatform(320f, -230f, 135f, 16f);
-        mod.AddPlatform(150f, -335f, 125f, 16f);
-        mod.AddPlatform(475f, -360f, 125f, 16f);
-        mod.AddItemCandidate(475f, -385f, ItemEffectType.KineticNullifier);
-        mod.AddBounceWall(105f, -540f, 24f, 150f);
-        mod.AddPlatform(275f, -465f, 125f, 16f);
-        mod.AddPlatform(460f, -565f, 125f, 16f);
-        mod.AddItemCandidate(485f, -590f, ItemEffectType.Recovery);
-        mod.AddPlatform(220f, -625f, 120f, 16f);
-        mod.AddPlatform(320f, -700f, 150f, 16f);
+        // Entry / Starting Camp wide floor (when Combination B starts in Mountain0)
+        mod.AddPlatform(320f, -32f, 340f, 24f, registerRespawn: true, labelTag: "E");
+
+        // Scattered readable stone climb
+        mod.AddPlatform(468f, -120f, 124f, 16f, registerRespawn: true, labelTag: "S1");
+        mod.AddPlatform(308f, -208f, 120f, 16f, registerRespawn: true, labelTag: "S2");
+        // Optional side stone pocket for item
+        mod.AddPlatform(536f, -246f, 76f, 14f, registerRespawn: false, labelTag: "I_SIDE");
+        mod.AddItemCandidate(536f, -270f, ItemEffectType.DirectionLock, 1);
+
+        mod.AddPlatform(148f, -296f, 124f, 16f, registerRespawn: true, isRecoveryLedge: true, labelTag: "R");
+        mod.AddItemCandidate(116f, -320f, ItemEffectType.Recovery);
+
+        // Recovery ledge F protecting the first Low-Friction slippery stone section
+        mod.AddPlatform(322f, -378f, 124f, 16f, registerRespawn: true, isRecoveryLedge: true, labelTag: "F");
+
+        // Right approach + bounce wall W introducing bank shots
+        mod.AddPlatform(494f, -464f, 116f, 16f, registerRespawn: true, labelTag: "S3");
+        mod.AddItemCandidate(512f, -488f, ItemEffectType.KineticNullifier);
+        mod.AddBounceWall(586f, -610f, 20f, 140f, labelTag: "W");
+
+        // First Low-Friction slippery stone ledge (L) with F recovery directly beneath!
+        mod.AddPlatform(314f, -546f, 120f, 16f, registerRespawn: true, surface: PlatformSurfaceType.LowFrictionL, labelTag: "L");
+        mod.AddPlatform(152f, -626f, 112f, 16f, registerRespawn: true, labelTag: "S4");
+
+        // Standardized Exit platform at X=320
+        mod.AddPlatform(320f, -700f, 150f, 16f, registerRespawn: true, labelTag: "X");
 
         mod.AddNavNode("ENTRY", 320f, -32f, 340f, NavNodeKind.Entry);
-        mod.AddNavNode("P1L", 155f, -130f, 135f, NavNodeKind.Climb);
-        mod.AddNavNode("P1R", 485f, -130f, 135f, NavNodeKind.Climb);
-        mod.AddNavNode("P2C", 320f, -230f, 135f, NavNodeKind.Rest);
-        mod.AddNavNode("P3L", 150f, -335f, 125f, NavNodeKind.Climb);
-        mod.AddNavNode("P3R", 475f, -360f, 125f, NavNodeKind.Item);
-        mod.AddNavNode("P4C", 275f, -465f, 125f, NavNodeKind.Climb);
-        mod.AddNavNode("P5R", 460f, -565f, 125f, NavNodeKind.Climb);
-        mod.AddNavNode("P6L", 220f, -625f, 120f, NavNodeKind.Climb);
+        mod.AddNavNode("S1", 468f, -120f, 124f, NavNodeKind.Climb);
+        mod.AddNavNode("S2", 308f, -208f, 120f, NavNodeKind.Climb);
+        mod.AddNavNode("R", 148f, -296f, 124f, NavNodeKind.Rest);
+        mod.AddNavNode("F", 322f, -378f, 124f, NavNodeKind.RecoveryF);
+        mod.AddNavNode("S3", 494f, -464f, 116f, NavNodeKind.Climb);
+        mod.AddNavNode("L", 314f, -546f, 120f, NavNodeKind.Climb);
+        mod.AddNavNode("S4", 152f, -626f, 112f, NavNodeKind.Climb);
         mod.AddNavNode("EXIT", 320f, -700f, 150f, NavNodeKind.Exit);
 
-        mod.AddNavEdge("ENTRY", "P1R", NavEdgeAction.Jump, 1, 0.80f, 1.0f, 65f);
-        mod.AddNavEdge("ENTRY", "P1L", NavEdgeAction.Jump, -1, 0.80f, 1.0f, -65f);
-        mod.AddNavEdge("P1R", "P2C", NavEdgeAction.Jump, -1, 0.80f, 1.0f, -25f);
-        mod.AddNavEdge("P1L", "P2C", NavEdgeAction.Jump, 1, 0.80f, 1.1f, 25f);
-        mod.AddNavEdge("P2C", "P3R", NavEdgeAction.Jump, 1, 0.88f, 1.0f, 35f);
-        mod.AddNavEdge("P2C", "P3L", NavEdgeAction.Jump, -1, 0.82f, 1.1f, -35f);
-        mod.AddNavEdge("P3L", "P4C", NavEdgeAction.Jump, 1, 0.88f, 1.0f, 20f);
-        mod.AddNavEdge("P3R", "P4C", NavEdgeAction.Jump, -1, 0.82f, 1.0f, -30f);
-        mod.AddNavEdge("P4C", "P5R", NavEdgeAction.Jump, 1, 0.82f, 1.0f, 30f);
-        mod.AddNavEdge("P5R", "P6L", NavEdgeAction.Jump, -1, 0.72f, 1.0f, -35f);
-        mod.AddNavEdge("P6L", "EXIT", NavEdgeAction.Jump, 1, 0.70f, 1.0f, 20f);
+        mod.AddNavEdge("ENTRY", "S1", NavEdgeAction.Jump, 1, 0.78f, 1.0f, 12f);
+        mod.AddNavEdge("S1", "S2", NavEdgeAction.Jump, -1, 0.80f, 1.0f, -14f);
+        mod.AddNavEdge("S2", "R", NavEdgeAction.Jump, -1, 0.80f, 1.0f, -14f);
+        mod.AddNavEdge("R", "F", NavEdgeAction.Jump, 1, 0.76f, 1.0f, 34f);
+        mod.AddNavEdge("F", "S3", NavEdgeAction.RecoveryReturn, 1, 0.78f, 1.0f, 30f);
+        mod.AddNavEdge("S3", "L", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -24f);
+        mod.AddNavEdge("L", "S4", NavEdgeAction.Jump, -1, 0.76f, 1.0f, 6f);
+        mod.AddNavEdge("S4", "EXIT", NavEdgeAction.Jump, 1, 0.72f, 1.0f, 32f);
     }
 
     /// <summary>
-    /// B2 · Đá cổ - Giếng đôi (Thử thách) — GDD Figure 1.4-03 Right.
+    /// B2 · Núi1 - Khe hẹp & Bệ trơn (Thử thách — TV2 Owner M-M1) — GDD v1.0.1 Figure 1.4-03 Right:
+    /// Dense irregular crags, overhead ceiling block (C) forcing angled climbs, flanking bounce wall (W),
+    /// narrow Low-Friction slippery ledge (L) above recovery catch (F), side escape ledges against body-block,
+    /// and scattered random item candidate anchors across the sector.
     /// </summary>
     private static void BuildRockTier1(SectorModule mod)
     {
-        mod.DisplayTitle = "B2 · Đá cổ - Giếng đôi (Thử thách)";
+        mod.DisplayTitle = "Núi1 · Khe hẹp & Bệ trơn (Thử thách)";
         mod.Theme = SectorTheme.Rock;
         mod.DifficultyTier = 1;
 
-        mod.AddPlatform(320f, -32f, 160f, 16f);
-        mod.AddBounceWall(215f, -360f, 24f, 240f);
-        mod.AddBounceWall(435f, -360f, 24f, 240f);
-        mod.AddPlatform(355f, -125f, 105f, 16f);
-        mod.AddPlatform(285f, -225f, 105f, 16f);
-        mod.AddPlatform(355f, -325f, 105f, 16f);
-        mod.AddPlatform(115f, -280f, 95f, 16f);
-        mod.AddItemCandidate(115f, -305f, ItemEffectType.DirectionLock, 1);
-        mod.AddPlatform(275f, -430f, 115f, 16f);
-        mod.AddPlatform(485f, -515f, 115f, 16f);
-        mod.AddItemCandidate(485f, -540f, ItemEffectType.KineticNullifier);
-        mod.AddPlatform(195f, -605f, 115f, 16f);
-        mod.AddItemCandidate(170f, -630f, ItemEffectType.Recovery);
-        mod.AddPlatform(320f, -700f, 150f, 16f);
+        // Standardized Entry platform
+        mod.AddPlatform(320f, -32f, 160f, 16f, registerRespawn: true, labelTag: "E");
+
+        // Tighter irregular stone ledges + side body-block escape stones
+        mod.AddPlatform(476f, -120f, 100f, 16f, registerRespawn: true, labelTag: "S1");
+        mod.AddPlatform(118f, -158f, 76f, 14f, registerRespawn: true, labelTag: "ESC_L");
+        mod.AddItemCandidate(118f, -182f, ItemEffectType.DirectionLock, 1);
+
+        mod.AddPlatform(312f, -208f, 96f, 16f, registerRespawn: true, labelTag: "S2");
+        mod.AddPlatform(532f, -278f, 76f, 14f, registerRespawn: true, labelTag: "ESC_R");
+
+        mod.AddPlatform(148f, -296f, 104f, 16f, registerRespawn: true, isRecoveryLedge: true, labelTag: "R");
+
+        // Overhead bounce ceiling block C on far-left forcing inward-right angled jump out of R!
+        mod.AddBounceWall(104f, -412f, 88f, 20f, labelTag: "C");
+
+        // Central recovery ledge F catching misses from upper slippery/bounce section
+        mod.AddPlatform(326f, -382f, 116f, 16f, registerRespawn: true, isRecoveryLedge: true, labelTag: "F");
+        mod.AddItemCandidate(326f, -406f, ItemEffectType.Recovery);
+
+        // Narrow right approach + tall bounce wall W
+        mod.AddPlatform(496f, -468f, 96f, 16f, registerRespawn: true, labelTag: "S3");
+        mod.AddItemCandidate(506f, -492f, ItemEffectType.KineticNullifier);
+        mod.AddBounceWall(584f, -624f, 20f, 152f, labelTag: "W");
+
+        // Narrow Low-Friction slippery stone ledge (L) + side detour rock
+        mod.AddPlatform(314f, -550f, 104f, 16f, registerRespawn: true, surface: PlatformSurfaceType.LowFrictionL, labelTag: "L");
+        mod.AddPlatform(76f, -520f, 58f, 14f, registerRespawn: false, labelTag: "I_TOP_L");
+
+        mod.AddPlatform(156f, -628f, 96f, 16f, registerRespawn: true, labelTag: "S4");
+
+        // Standardized Exit platform at X=320
+        mod.AddPlatform(320f, -700f, 150f, 16f, registerRespawn: true, labelTag: "X");
 
         mod.AddNavNode("ENTRY", 320f, -32f, 160f, NavNodeKind.Entry);
-        mod.AddNavNode("W1", 355f, -125f, 105f, NavNodeKind.Climb);
-        mod.AddNavNode("W2", 285f, -225f, 105f, NavNodeKind.Climb);
-        mod.AddNavNode("W3", 355f, -325f, 105f, NavNodeKind.Climb);
-        mod.AddNavNode("P4C", 275f, -430f, 115f, NavNodeKind.Rest);
-        mod.AddNavNode("P5R", 485f, -515f, 115f, NavNodeKind.Item);
-        mod.AddNavNode("P6L", 195f, -605f, 115f, NavNodeKind.Climb);
+        mod.AddNavNode("S1", 476f, -120f, 100f, NavNodeKind.Climb);
+        mod.AddNavNode("S2", 312f, -208f, 96f, NavNodeKind.Climb);
+        mod.AddNavNode("R", 148f, -296f, 104f, NavNodeKind.Rest);
+        mod.AddNavNode("F", 326f, -382f, 116f, NavNodeKind.RecoveryF);
+        mod.AddNavNode("S3", 496f, -468f, 96f, NavNodeKind.Climb);
+        mod.AddNavNode("L", 314f, -550f, 104f, NavNodeKind.Climb);
+        mod.AddNavNode("S4", 156f, -628f, 96f, NavNodeKind.Climb);
         mod.AddNavNode("EXIT", 320f, -700f, 150f, NavNodeKind.Exit);
 
-        mod.AddNavEdge("ENTRY", "W1", NavEdgeAction.Jump, 1, 0.78f, 1.0f, -10f);
-        mod.AddNavEdge("W1", "W2", NavEdgeAction.Jump, -1, 0.80f, 1.0f, 10f);
-        mod.AddNavEdge("W2", "W3", NavEdgeAction.Jump, 1, 0.80f, 1.0f, -10f);
-        mod.AddNavEdge("W3", "P4C", NavEdgeAction.Jump, -1, 0.82f, 1.0f, 10f);
-        mod.AddNavEdge("P4C", "P5R", NavEdgeAction.Jump, 1, 0.82f, 1.0f, 25f);
-        mod.AddNavEdge("P5R", "P6L", NavEdgeAction.Jump, -1, 0.88f, 1.0f, -35f);
-        mod.AddNavEdge("P6L", "EXIT", NavEdgeAction.Jump, 1, 0.80f, 1.0f, 20f);
+        mod.AddNavEdge("ENTRY", "S1", NavEdgeAction.Jump, 1, 0.78f, 1.0f, 14f);
+        mod.AddNavEdge("S1", "S2", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -22f);
+        mod.AddNavEdge("S2", "R", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -22f);
+        mod.AddNavEdge("R", "F", NavEdgeAction.Jump, 1, 0.78f, 1.0f, 36f);
+        mod.AddNavEdge("F", "S3", NavEdgeAction.RecoveryReturn, 1, 0.78f, 1.0f, 28f);
+        mod.AddNavEdge("S3", "L", NavEdgeAction.Jump, -1, 0.78f, 1.0f, -24f);
+        mod.AddNavEdge("L", "S4", NavEdgeAction.Jump, -1, 0.76f, 1.0f, 6f);
+        mod.AddNavEdge("S4", "EXIT", NavEdgeAction.Jump, 1, 0.72f, 1.0f, 28f);
     }
 
     /// <summary>

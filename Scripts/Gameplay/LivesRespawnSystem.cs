@@ -187,7 +187,7 @@ public static class LivesRespawnSystem
         Action<string, Color>? onFeedback)
     {
         player.RemainingLives = Mathf.Max(0, player.RemainingLives - 1);
-        GameSession.Instance.PlaySfx("sfx_fall", 1.0f, 0.85f);
+        GameSession.Instance.Audio?.PlayFallLostLife(player.Gender);
         string tag = player.IsBot ? $"{player.PlayerTag} (BOT)" : player.PlayerTag;
 
         if (player.RemainingLives <= 0)
@@ -216,6 +216,7 @@ public static class LivesRespawnSystem
         }
 
         player.RespawnAt(targetPoint);
+        GameSession.Instance.Audio?.PlayRespawn();
         onFeedback?.Invoke($"{tag} rơi mất lượt! Còn {player.RemainingLives}/3 [Ghost 1s]", new Color("ffd166"));
     }
 

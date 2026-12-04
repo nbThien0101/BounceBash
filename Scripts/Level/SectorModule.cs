@@ -232,21 +232,18 @@ public partial class SectorModule : Node2D
         };
         DrawRect(new Rect2(0f, -SectorHeight, SectorWidth, SectorHeight), bgColor, true);
 
-        // Subtle decorative background pillars / temple sanctuary arches (strictly behind geometry, never occluding feet/edges)
+        // Subtle decorative background props per theme (strictly behind geometry, never occluding feet/edges - GDD 1.4.3 / AS-02)
         if (Theme == SectorTheme.Temple)
         {
             DrawTempleBackgroundSilhouettes();
         }
+        else if (Theme == SectorTheme.Jungle)
+        {
+            DrawJungleBackgroundSilhouettes();
+        }
         else
         {
-            Color silhouetteCol = Theme == SectorTheme.Jungle
-                ? new Color(0.12f, 0.22f, 0.16f, 0.45f)
-                : new Color(0.15f, 0.18f, 0.26f, 0.45f);
-            for (int i = 0; i < 4; i++)
-            {
-                float bx = 90f + i * 145f;
-                DrawRect(new Rect2(bx, -SectorHeight + 40f, 28f, SectorHeight - 80f), silhouetteCol, true);
-            }
+            DrawMountainBackgroundSilhouettes();
         }
 
         // Sector header watermark
@@ -275,7 +272,10 @@ public partial class SectorModule : Node2D
         {
             if (_tilesetTexture != null)
             {
-                int colIdx = themeBaseCol + (isBounceWall ? 1 : 0);
+                // Use dedicated Col 6 tile for Low-Friction L ledges if tileset has 8 columns (128x16)
+                int colIdx = (!isBounceWall && surface == PlatformSurfaceType.LowFrictionL && _tilesetTexture.GetWidth() >= 112)
+                    ? 6
+                    : themeBaseCol + (isBounceWall ? 1 : 0);
                 Rect2 srcRect = new(colIdx * 16, 0, 16, 16);
 
                 int tilesX = Mathf.Max(1, Mathf.RoundToInt(rect.Size.X / 16f));
@@ -357,5 +357,55 @@ public partial class SectorModule : Node2D
         // Subtle stepped shrine pediment silhouette behind Elixir
         DrawRect(new Rect2(246f, -654f, 148f, 8f), new Color(0.95f, 0.80f, 0.30f, 0.16f), true);
         DrawRect(new Rect2(266f, -662f, 108f, 8f), new Color(0.95f, 0.80f, 0.30f, 0.20f), true);
+    }
+
+    private void DrawJungleBackgroundSilhouettes()
+    {
+        Color trunkDark = new(0.10f, 0.20f, 0.13f, 0.62f);
+        Color vineCol = new(0.16f, 0.34f, 0.20f, 0.45f);
+        Color leafGlow = new(0.24f, 0.46f, 0.22f, 0.25f);
+
+        float[] trunkXs = [78f, 224f, 386f, 526f];
+        foreach (float tx in trunkXs)
+        {
+            DrawRect(new Rect2(tx, -SectorHeight + 36f, 30f, SectorHeight - 64f), trunkDark, true);
+            DrawRect(new Rect2(tx - 14f, -SectorHeight + 36f, 58f, 18f), leafGlow, true);
+            DrawRect(new Rect2(tx - 6f, -72f, 42f, 40f), trunkDark, true);
+        }
+
+        // Hanging decorative vines strictly behind foreground platforms
+        float[] vineXs = [152f, 304f, 462f];
+        for (int i = 0; i < vineXs.Length; i++)
+        {
+            float vx = vineXs[i];
+            float len = 180f + (i % 2) * 110f;
+            DrawLine(new Vector2(vx, -SectorHeight + 32f), new Vector2(vx, -SectorHeight + 32f + len), vineCol, 2.0f);
+            for (float vy = -SectorHeight + 56f; vy < -SectorHeight + 32f + len; vy += 28f)
+            {
+                DrawRect(new Rect2(vx - 4f, vy, 8f, 4f), vineCol, true);
+            }
+        }
+    }
+
+    private void DrawMountainBackgroundSilhouettes()
+    {
+        Color cragDark = new(0.13f, 0.16f, 0.24f, 0.65f);
+        Color cragMid = new(0.18f, 0.22f, 0.32f, 0.42f);
+        Color ridgeLine = new(0.45f, 0.56f, 0.72f, 0.18f);
+
+        // Layered rocky crag peaks in background
+        DrawPolygon(
+            [new Vector2(32, -40), new Vector2(140, -280), new Vector2(260, -140), new Vector2(390, -340), new Vector2(520, -180), new Vector2(608, -290), new Vector2(608, -40)],
+            [cragDark]);
+        DrawPolygon(
+            [new Vector2(32, -360), new Vector2(170, -610), new Vector2(310, -450), new Vector2(470, -660), new Vector2(608, -510), new Vector2(608, -360)],
+            [cragMid]);
+
+        // Vertical carved stone cliff ribs
+        float[] ribXs = [116f, 272f, 434f, 548f];
+        foreach (float rx in ribXs)
+        {
+            DrawLine(new Vector2(rx, -SectorHeight + 40f), new Vector2(rx, -48f), ridgeLine, 1.5f);
+        }
     }
 }

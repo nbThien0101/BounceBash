@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using BounceBash.AI;
+using BounceBash.Audio;
 using BounceBash.Camera;
 using BounceBash.Core;
 using BounceBash.Gameplay;
@@ -71,6 +72,8 @@ public partial class TempleQaSuite : Node2D
             Test4_CyclicChargeAndDirectionLockCancel();
             Test5_BotLegalPhysicsReturnClimbAndContest();
             Test6_RespawnDelayZeroAndGhostAndCameraHwm();
+            Test7_Tv1ForestModulesAndAntiElevatorRespawn();
+            Test8_Tv2MountainModulesAndAudioEngine();
         }
         catch (Exception ex)
         {
@@ -479,5 +482,111 @@ public partial class TempleQaSuite : Node2D
         AssertTrue(_camera.GlobalPosition.Y <= camBefore + 0.01f,
             "T6.3 Shared camera preserves High-water Mark (never scrolls down on fall)",
             $"CamBefore={camBefore:0.0}, CamAfter={_camera.GlobalPosition.Y:0.0}");
+    }
+
+    private bool SimulateBotClimbModule(MapCombination combo, int sectorIndex, int seed, out Vector2 finalPos)
+    {
+        _map.BuildTower(seed, combo);
+        _goalZone.ConfigureGoalPedestal(_map.GoalZonePosition);
+        ClearPlayers();
+
+        var mod = _map.ActiveModules[sectorIndex];
+        var entryNode = mod.NavNodes.First(n => n.NodeId.EndsWith("_ENTRY"));
+        var exitNode = mod.NavNodes.First(n => n.NodeId.EndsWith("_EXIT") || n.NodeId.EndsWith("_GOAL"));
+
+        var bot = SpawnTestPlayer(1, entryNode.GlobalPos, isBot: true);
+        var botCtrl = new BotController(bot, _map, _goalZone, seed);
+
+        const float dt = 1f / 60f;
+        bool reachedExit = false;
+        for (int tick = 0; tick < 2100; tick++) // up to 35s real physics
+        {
+            botCtrl.StepBot(dt, [bot]);
+            bot.SimulateTick(dt, true, [bot]);
+            if (bot.GlobalPosition.Y <= exitNode.GlobalPos.Y + 14f &&
+                Mathf.Abs(bot.GlobalPosition.X - exitNode.GlobalPos.X) <= exitNode.PlatformWidth * 0.6f)
+            {
+                reachedExit = true;
+                break;
+            }
+        }
+
+        finalPos = new Vector2(bot.GlobalPosition.X, bot.BestAltitudeReached);
+        return reachedExit;
+    }
+
+    private void Test7_Tv1ForestModulesAndAntiElevatorRespawn()
+    {
+        // T7.1: Forest0 (Jungle_Tier0, Sector 1 of Combination A) full climb Entry -> Exit
+        bool f0Ok = SimulateBotClimbModule(MapCombination.CombinationA_JungleThenRock, 0, 20261211, out Vector2 f0Pos);
+        AssertTrue(f0Ok, "T7.1 [TV1] Forest0 (Jungle_Tier0) full climb Entry -> Exit passes with real physics!",
+            $"finalPos=({f0Pos.X:0},{f0Pos.Y:0})");
+
+        // T7.2: Forest1 (Jungle_Tier1, Sector 2 of Combination B) full climb Entry -> Exit
+        bool f1Ok = SimulateBotClimbModule(MapCombination.CombinationB_RockThenJungle, 1, 20261212, out Vector2 f1Pos);
+        AssertTrue(f1Ok, "T7.2 [TV1] Forest1 (Jungle_Tier1) full climb Entry -> Exit passes with real physics!",
+            $"finalPos=({f1Pos.X:0},{f1Pos.Y:0})");
+
+        // T7.3: Anti-elevator check — falling behind leader respawns on LOWER valid platform, NEVER above Leader (GDD D-02/03)
+        _map.BuildTower(20261213, MapCombination.CombinationA_JungleThenRock);
+        ClearPlayers();
+        var leader = SpawnTestPlayer(0, new Vector2(350f, -380f));
+        var trailing = SpawnTestPlayer(1, new Vector2(320f, -120f));
+        var players = new List<PlayerController> { leader, trailing };
+        _camera.ResetCamera(0f, _map.TowerTopY);
+        for (int i = 0; i < 60; i++)
+        {
+            _camera.UpdateCamera(0.05f, players, GameMode.PvPDefault);
+        }
+        trailing.GlobalPosition = new Vector2(320f, _camera.BottomEdgeY + 25f);
+        LivesRespawnSystem.UpdateMainAuxAndCheckFalls(players, _map.AllRespawnPlatforms, _camera, GameSession.Instance.Tuning, true);
+        AssertTrue(trailing.GlobalPosition.Y >= leader.GlobalPosition.Y - 4f,
+            "T7.3 [TV1] Anti-elevator respawn never places trailing player above active Leader",
+            $"LeaderY={leader.GlobalPosition.Y:0}, TrailingRespawnY={trailing.GlobalPosition.Y:0}");
+    }
+
+    private void Test8_Tv2MountainModulesAndAudioEngine()
+    {
+        // T8.1: Mountain0 (Rock_Tier0, Sector 1 of Combination B) full climb Entry -> Exit (includes LowFrictionL!)
+        bool m0Ok = SimulateBotClimbModule(MapCombination.CombinationB_RockThenJungle, 0, 20261214, out Vector2 m0Pos);
+        AssertTrue(m0Ok, "T8.1 [TV2] Mountain0 (Rock_Tier0 + L surface) full climb Entry -> Exit passes!",
+            $"finalPos=({m0Pos.X:0},{m0Pos.Y:0})");
+
+        // T8.2: Mountain1 (Rock_Tier1, Sector 2 of Combination A) full climb Entry -> Exit (includes C, W, L!)
+        bool m1Ok = SimulateBotClimbModule(MapCombination.CombinationA_JungleThenRock, 1, 20261215, out Vector2 m1Pos);
+        AssertTrue(m1Ok, "T8.2 [TV2] Mountain1 (Rock_Tier1 + C/W/L) full climb Entry -> Exit passes!",
+            $"finalPos=({m1Pos.X:0},{m1Pos.Y:0})");
+
+        // T8.3: AudioManager bus architecture (Music, SFX, Voice) + Dynamic Sector BGM 1 -> 2 -> 3 -> Peak + Cooldown anti-spam
+        var audio = GameSession.Instance.Audio;
+        bool busesOk = audio != null &&
+                       AudioServer.GetBusIndex(AudioManager.BusMusic) >= 0 &&
+                       AudioServer.GetBusIndex(AudioManager.BusSfx) >= 0 &&
+                       AudioServer.GetBusIndex(AudioManager.BusVoice) >= 0;
+        AssertTrue(busesOk, "T8.3 [TV2] AudioManager registers dedicated Music, SFX, and Voice buses");
+
+        if (audio != null)
+        {
+            audio.SetMusicForSector(0, false, true);
+            bool s1 = audio.ActiveBgmTrack == BgmTrack.Sector1Forest;
+            audio.SetMusicForSector(1, false, true);
+            bool s2 = audio.ActiveBgmTrack == BgmTrack.Sector2Mountain;
+            audio.SetMusicForSector(2, false, true);
+            bool s3 = audio.ActiveBgmTrack == BgmTrack.Sector3Temple;
+            audio.SetMusicForSector(2, true, true);
+            bool peak = audio.ActiveBgmTrack == BgmTrack.TemplePeak;
+            AssertTrue(s1 && s2 && s3 && peak,
+                "T8.4 [TV2] Dynamic BGM transitions cleanly across Sector 1 -> 2 -> 3 -> Temple Peak");
+
+            int suppressedBefore = audio.SuppressedSpamCount;
+            for (int i = 0; i < 6; i++)
+            {
+                audio.PlayWallBounce(240f, false);
+            }
+            AssertTrue(audio.SuppressedSpamCount > suppressedBefore,
+                "T8.5 [TV2] AudioManager cooldown suppresses rapid collision SFX spam",
+                $"suppressedDelta={audio.SuppressedSpamCount - suppressedBefore}");
+            audio.StopMusic();
+        }
     }
 }

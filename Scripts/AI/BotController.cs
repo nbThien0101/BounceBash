@@ -313,12 +313,20 @@ public class BotController
 
         _stuckTimer += dt;
         float dx = _targetTakeoffX - _player.GlobalPosition.X;
-        if (Mathf.Abs(dx) <= 6.0f || _stuckTimer > 1.35f)
+        bool settledOnSlippery = !_player.IsOnSlipperySurface || Mathf.Abs(_player.Velocity.X) < 35f || _stuckTimer > 0.85f;
+        if ((Mathf.Abs(dx) <= 6.0f && settledOnSlippery) || _stuckTimer > 1.35f)
         {
             _player.NetMoveInput = _activeEdge.Value.JumpDirection;
             _player.NetJumpHeld = true;
             _stuckTimer = 0f;
             State = BotFsmState.Charge;
+            return;
+        }
+
+        if (Mathf.Abs(dx) <= 6.0f)
+        {
+            _player.NetMoveInput = 0f;
+            _player.NetJumpHeld = false;
             return;
         }
 
@@ -350,9 +358,9 @@ public class BotController
         _player.NetMoveInput = edge.JumpDirection;
         _player.NetJumpHeld = true;
 
-        // Release when cyclic charge reaches target ratio
+        // Release when cyclic charge reaches target ratio (tight 0.02 tolerance so jump height matches plan)
         bool reachedTarget = _player.CurrentState == Core.PlayerState.Charging &&
-                             Mathf.Abs(_player.ChargeRatio - _targetChargeRatio) <= 0.06f &&
+                             Mathf.Abs(_player.ChargeRatio - _targetChargeRatio) <= 0.02f &&
                              _player.ChargePhaseIncreasing;
 
         // Safety release if cycle overshot target on rising edge

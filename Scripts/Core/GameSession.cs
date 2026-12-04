@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BounceBash.Audio;
 using BounceBash.Config;
 using Godot;
 
@@ -31,9 +32,31 @@ public partial class GameSession : Node
     public int CurrentMapSeed { get; set; } = 20261105;
     public bool ShowTrajectoryPreview { get; set; } = true;
 
-    public float MusicVolume { get; set; } = 0.8f;
-    public float SfxVolume { get; set; } = 0.85f;
+    public float MusicVolume
+    {
+        get => _musicVolume;
+        set
+        {
+            _musicVolume = Mathf.Clamp(value, 0f, 1f);
+            Audio?.SyncBusVolumes(_musicVolume, _sfxVolume);
+        }
+    }
+
+    public float SfxVolume
+    {
+        get => _sfxVolume;
+        set
+        {
+            _sfxVolume = Mathf.Clamp(value, 0f, 1f);
+            Audio?.SyncBusVolumes(_musicVolume, _sfxVolume);
+        }
+    }
+
     public float Brightness { get; set; } = 1.0f;
+    public AudioManager Audio { get; private set; } = null!;
+
+    private float _musicVolume = 0.75f;
+    private float _sfxVolume = 0.85f;
 
     // P1 = Red, P2 = Blue, P3 = Green, P4 = Yellow (GDD Section 1.5.4)
     public static readonly Color[] PlayerPalette =
@@ -45,9 +68,6 @@ public partial class GameSession : Node
     ];
 
     public List<PlayerSlotInfo> Slots { get; } = [];
-
-    private readonly Dictionary<string, AudioStream> _sfxCache = [];
-    private readonly List<AudioStreamPlayer> _sfxPool = [];
 
     public override void _Ready()
     {
@@ -63,7 +83,9 @@ public partial class GameSession : Node
         }
 
         ResetSlotsForSinglePlayer();
-        InitAudioPool();
+        Audio = new AudioManager { Name = "AudioManager" };
+        AddChild(Audio);
+        Audio.SyncBusVolumes(_musicVolume, _sfxVolume);
     }
 
     public void ResetSlotsForSinglePlayer(CharacterGender gender = CharacterGender.Male)
@@ -188,44 +210,8 @@ public partial class GameSession : Node
         return count;
     }
 
-    private void InitAudioPool()
-    {
-        string[] sfxNames = ["sfx_charge", "sfx_jump", "sfx_bounce", "sfx_fall", "sfx_item", "sfx_victory"];
-        foreach (string name in sfxNames)
-        {
-            string path = $"res://Assets/Audio/{name}.wav";
-            if (ResourceLoader.Exists(path))
-            {
-                _sfxCache[name] = GD.Load<AudioStream>(path);
-            }
-        }
-
-        for (int i = 0; i < 6; i++)
-        {
-            var player = new AudioStreamPlayer();
-            AddChild(player);
-            _sfxPool.Add(player);
-        }
-    }
-
     public void PlaySfx(string name, float pitchScale = 1.0f, float volumeMultiplier = 1.0f)
     {
-        if (SfxVolume <= 0.01f || !_sfxCache.TryGetValue(name, out var stream))
-        {
-            return;
-        }
-
-        foreach (var player in _sfxPool)
-        {
-            if (!player.Playing)
-            {
-                player.Stream = stream;
-                player.PitchScale = Mathf.Clamp(pitchScale, 0.5f, 2.5f);
-                float linear = Mathf.Clamp(SfxVolume * volumeMultiplier, 0.001f, 1.0f);
-                player.VolumeDb = Mathf.LinearToDb(linear);
-                player.Play();
-                return;
-            }
-        }
+        Audio?.PlayGenericSfx(name, pitchScale, volumeMultiplier);
     }
 }

@@ -166,7 +166,7 @@ public partial class ItemSystem : Node2D
                     item.IsActive = false;
                     player.RemainingLives = Mathf.Min(Tuning.InitialLives, player.RemainingLives + 1);
                     _recoveryRespawnCooldown = Tuning.RecoveryRespawnDelay;
-                    GameSession.Instance.PlaySfx("sfx_item", 1.35f, 0.85f);
+                    GameSession.Instance.Audio?.PlayItemEffect(ItemEffectType.Recovery);
                     FeedbackEmitted?.Invoke($"{player.PlayerTag} hồi +1 lượt! ({player.RemainingLives}/{Tuning.InitialLives})", new Color("80ed99"));
                     break;
                 }

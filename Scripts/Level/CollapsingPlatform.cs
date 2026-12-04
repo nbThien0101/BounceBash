@@ -77,7 +77,7 @@ public partial class CollapsingPlatform : Node2D
                 {
                     State = CollapsingPlatformState.Triggered;
                     StateTimer = Tuning.CollapseTriggerDelay;
-                    GameSession.Instance.PlaySfx("sfx_bounce", 0.65f, 0.45f);
+                    GameSession.Instance.Audio?.PlayTrapCue("warn");
                 }
                 break;
 
@@ -89,7 +89,7 @@ public partial class CollapsingPlatform : Node2D
                     State = CollapsingPlatformState.Collapsed;
                     StateTimer = Tuning.CollapseInactiveDuration;
                     _collisionShape.Disabled = true;
-                    GameSession.Instance.PlaySfx("sfx_fall", 1.35f, 0.35f);
+                    GameSession.Instance.Audio?.PlayTrapCue("break");
                 }
                 break;
 
@@ -114,7 +114,7 @@ public partial class CollapsingPlatform : Node2D
                         State = CollapsingPlatformState.Ready;
                         StateTimer = 0f;
                         _collisionShape.Disabled = false;
-                        GameSession.Instance.PlaySfx("sfx_charge", 1.25f, 0.25f);
+                        GameSession.Instance.Audio?.PlayTrapCue("restore");
                     }
                 }
                 break;

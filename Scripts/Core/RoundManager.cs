@@ -75,6 +75,8 @@ public partial class RoundManager : Node2D
             NetworkManager.Instance.AuthoritativeStateReceived += OnAuthoritativeStateReceived;
             NetworkManager.Instance.ConnectionErrorOccurred += OnLanDisconnectedDuringMatch;
         }
+
+        GameSession.Instance.Audio?.SetMusicForSector(0, false, isInMatch: false);
     }
 
     private void OnHudFeedback(string message, Color color)
@@ -206,6 +208,7 @@ public partial class RoundManager : Node2D
         _gameHud.Visible = false;
         _mainMenu.Visible = true;
         _mainMenu.ShowMainScreen();
+        GameSession.Instance.Audio?.SetMusicForSector(0, false, isInMatch: false);
     }
 
     public void BeginRound(int seed, GameMode mode, MapCombination combination)
@@ -227,6 +230,7 @@ public partial class RoundManager : Node2D
         // 3. Spawn Active Players & Bots (P1..P4)
         foreach (Node child in _playersContainer.GetChildren())
         {
+            _playersContainer.RemoveChild(child);
             child.QueueFree();
         }
         _activePlayers.Clear();
@@ -402,6 +406,10 @@ public partial class RoundManager : Node2D
 
         _itemSystem.UpdateItems(dt, _activePlayers, _cameraRig, GameSession.Instance.CurrentMode);
         _goalZone.EvaluateGoalZone(dt, _activePlayers, GameSession.Instance.CurrentMode);
+
+        // Dynamic Sector BGM (Sector 1 -> Sector 2 -> Sector 3 Temple -> Temple Peak during GoalZone battle - TV2 SFX-03)
+        bool isTemplePeak = currentSectorIdx >= 2 && (_goalZone.IsContested || _goalZone.CurrentHolder != null);
+        GameSession.Instance.Audio?.SetMusicForSector(currentSectorIdx, isTemplePeak, isInMatch: true);
 
         _gameHud.RefreshHud(dt, currentSectorIdx);
 

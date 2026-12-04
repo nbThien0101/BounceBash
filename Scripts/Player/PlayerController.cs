@@ -129,6 +129,16 @@ public partial class PlayerController : CharacterBody2D
             TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
             Position = new Vector2(0f, -15f)
         };
+        if (ResourceLoader.Exists("res://Assets/Shaders/player_accent.gdshader"))
+        {
+            var shader = GD.Load<Shader>("res://Assets/Shaders/player_accent.gdshader");
+            if (shader != null)
+            {
+                var mat = new ShaderMaterial { Shader = shader };
+                mat.SetShaderParameter("accent_color", TagColor);
+                _sprite.Material = mat;
+            }
+        }
         AddChild(_sprite);
 
         LoadCharacterSprites();
@@ -321,7 +331,7 @@ public partial class PlayerController : CharacterBody2D
                     {
                         FacingDirection = moveDir;
                     }
-                    GameSession.Instance.PlaySfx("sfx_charge", 0.9f, 0.4f);
+                    GameSession.Instance.Audio?.PlayChargePulse(0.05f, true, IsBot);
                 }
                 else
                 {
@@ -385,11 +395,10 @@ public partial class PlayerController : CharacterBody2D
                 }
 
                 _chargeSfxPulseTimer += dt;
-                if (_chargeSfxPulseTimer >= 0.30f)
+                if (_chargeSfxPulseTimer >= 0.28f)
                 {
                     _chargeSfxPulseTimer = 0f;
-                    float pitch = Mathf.Lerp(0.85f, 1.35f, ChargeRatio);
-                    GameSession.Instance.PlaySfx("sfx_charge", pitch, 0.22f);
+                    GameSession.Instance.Audio?.PlayChargePulse(ChargeRatio, ChargePhaseIncreasing, IsBot);
                 }
 
                 if (NetJumpReleasedBuffer || !NetJumpHeld)
@@ -468,7 +477,7 @@ public partial class PlayerController : CharacterBody2D
         Velocity = new Vector2(vx, vy);
         ResetChargeState();
         CurrentState = PlayerState.Airborne;
-        GameSession.Instance.PlaySfx("sfx_jump", Mathf.Lerp(0.9f, 1.25f, ratio), 0.75f);
+        GameSession.Instance.Audio?.PlayJumpRelease(Gender, ratio, IsBot);
     }
 
     private void PerformPhysicsStep(float dt)
@@ -495,11 +504,12 @@ public partial class PlayerController : CharacterBody2D
                     continue;
                 }
 
+                float relSpeed = (Velocity - otherPlayer.Velocity).Length();
                 bool resolved = CollisionResolver.TryResolvePlayerPair(this, otherPlayer, normal, Tuning);
                 if (resolved && _bounceSfxCooldown <= 0f)
                 {
-                    _bounceSfxCooldown = 0.12f;
-                    GameSession.Instance.PlaySfx("sfx_bounce", 1.1f, 0.85f);
+                    _bounceSfxCooldown = 0.14f;
+                    GameSession.Instance.Audio?.PlayPlayerCollision(Mathf.Max(110f, relSpeed), otherPlayer.Gender);
                 }
 
                 UpdateAirborneFacingFromVelocity();
@@ -512,6 +522,7 @@ public partial class PlayerController : CharacterBody2D
                 bool isBounceWall = collider is Node node && node.IsInGroup("BounceWall");
                 bool isSlipperyLand = collider is Node slipNode && slipNode.IsInGroup("LowFrictionL");
                 float preLandingVx = Velocity.X;
+                float preImpactSpeed = Velocity.Length();
 
                 Vector2 newVel = CollisionResolver.ResolveTerrainBounce(
                     Velocity,
@@ -530,6 +541,7 @@ public partial class PlayerController : CharacterBody2D
                     // On Low-Friction surface L, keep partial horizontal slide momentum!
                     _groundInertiaVx = isSlipperyLand ? Mathf.Clamp(preLandingVx * 0.78f, -210f, 210f) : 0f;
                     IsOnSlipperySurface = isSlipperyLand;
+                    GameSession.Instance.Audio?.PlayLand(preImpactSpeed, IsBot);
                     remainingMotion = Vector2.Zero;
                     break;
                 }
@@ -538,8 +550,8 @@ public partial class PlayerController : CharacterBody2D
                 {
                     if (_bounceSfxCooldown <= 0f)
                     {
-                        _bounceSfxCooldown = 0.10f;
-                        GameSession.Instance.PlaySfx("sfx_bounce", 0.9f, 0.7f);
+                        _bounceSfxCooldown = 0.11f;
+                        GameSession.Instance.Audio?.PlayWallBounce(preImpactSpeed, IsBot);
                     }
                     UpdateAirborneFacingFromVelocity();
                     remainingMotion = remainingMotion.Bounce(normal) * Tuning.WallRestitution;
@@ -609,7 +621,7 @@ public partial class PlayerController : CharacterBody2D
     public void ActivateKineticNullifier(float duration)
     {
         KineticNullifierRemaining = duration;
-        GameSession.Instance.PlaySfx("sfx_item", 1.2f, 0.8f);
+        GameSession.Instance.Audio?.PlayItemEffect(ItemEffectType.KineticNullifier);
     }
 
     public void ApplyDirectionLock(int lockedDir, float duration)
@@ -617,7 +629,7 @@ public partial class PlayerController : CharacterBody2D
         // GDD v1.0.1 D-06: Only Left (-1) or Right (+1); never Straight (0); persists across respawn!
         LockedJumpDirection = lockedDir < 0 ? -1 : 1;
         DirectionLockRemaining = duration;
-        GameSession.Instance.PlaySfx("sfx_item", 0.75f, 0.85f);
+        GameSession.Instance.Audio?.PlayItemEffect(ItemEffectType.DirectionLock);
     }
 
     public void RespawnAt(Vector2 targetPoint)
