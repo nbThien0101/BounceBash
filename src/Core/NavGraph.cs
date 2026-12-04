@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading.Tasks;
 
 namespace BounceBash.Core;
 
@@ -53,21 +54,35 @@ public sealed class NavGraph
     {
         var g = new NavGraph(terrain, tuning, dt);
         float hw = tuning.ColliderWidth / 2f;
-        for (int from = 0; from < terrain.Blocks.Count; from++)
+        int maxTicks = g.MaxChargeTicks;
+        int blockCount = terrain.Blocks.Count;
+        var perBlock = new List<(int To, Launch Launch)>?[blockCount];
+
+        Parallel.For(0, blockCount, from =>
         {
             Block b = terrain.Blocks[from];
-            if (!b.Standable) continue;
+            if (!b.Standable) return;
+            var local = new List<(int To, Launch Launch)>();
             for (float x = b.Left + hw + 1f; x <= b.Right - hw - 1f; x += sampleStep)
             {
                 if (terrain.FirstOverlap(x - hw, b.Top - tuning.ColliderHeight, x + hw, b.Top) >= 0) continue;
                 foreach (int dir in new[] { -1, 1 })
-                for (int n = 1; n <= g.MaxChargeTicks; n++)
+                for (int n = 1; n <= maxTicks; n++)
                 {
                     int to = SimulateLanding(terrain, tuning, dt, new Vector2(x, b.Top), dir, n, maxDropPx: 440f);
                     if (to < 0 || to == from || !terrain.Blocks[to].Standable) continue;
-                    AddLaunch(g, from, to, new Launch(x, dir, n));
+                    local.Add((to, new Launch(x, dir, n)));
                 }
             }
+            if (local.Count > 0) perBlock[from] = local;
+        });
+
+        for (int from = 0; from < blockCount; from++)
+        {
+            var local = perBlock[from];
+            if (local is null) continue;
+            foreach (var (to, launch) in local)
+                AddLaunch(g, from, to, launch);
         }
         return g;
     }
@@ -98,6 +113,111 @@ public sealed class NavGraph
         int maxAirTicks = 240,
         float maxDropPx = float.PositiveInfinity)
     {
+        if (chargeTicks < 1) return -1;
+        float hw = tuning.ColliderWidth / 2f;
+        float h = tuning.ColliderHeight;
+        int headroom = terrain.FirstOverlap(feet.X - hw, feet.Y - h, feet.X + hw, feet.Y);
+        int under = terrain.FirstOverlap(feet.X - hw, feet.Y - h + 0.5f, feet.X + hw, feet.Y + 0.5f);
+        if (headroom >= 0 || under < 0 || MathF.Abs(terrain.Blocks[under].Top - feet.Y) > 1e-4f)
+            return SimulateLandingFallback(terrain, tuning, dt, feet, dir, chargeTicks, maxAirTicks, maxDropPx);
+
+        float chargeTime = 0f;
+        for (int i = 1; i < chargeTicks; i++) chargeTime += dt;
+
+        Vector2 v = JumpController.LaunchVelocity(dir, ChargeCurve.VerticalSpeed(chargeTime, tuning), 0f, tuning);
+        Vector2 p = feet;
+        bool grounded = false;
+        int groundBlock = -1;
+        SurfaceKind surface = SurfaceKind.Normal;
+        float dropLimit = feet.Y + maxDropPx;
+        float outOfBoundsY = terrain.Height + 64f;
+
+        // Release tick (Grounded becomes false before Move, so wasGrounded = false)
+        StepJumpBody(terrain, tuning, dt, hw, h, ref p, ref v, ref grounded, ref groundBlock, ref surface);
+        if (grounded) return -1;
+
+        for (int i = 0; i < maxAirTicks; i++)
+        {
+            if (grounded)
+            {
+                float decel = surface == SurfaceKind.Slick ? tuning.SlickDeceleration : tuning.GroundDeceleration;
+                v.X = MathF.Sign(v.X) * MathF.Max(0f, MathF.Abs(v.X) - decel * dt);
+            }
+
+            StepJumpBody(terrain, tuning, dt, hw, h, ref p, ref v, ref grounded, ref groundBlock, ref surface);
+            if (grounded && MathF.Abs(v.X) < 1f) return groundBlock;
+            if (p.Y > outOfBoundsY || p.Y > dropLimit) return -1;
+        }
+        return -1;
+    }
+
+    private static void StepJumpBody(
+        Terrain terrain,
+        Tuning tuning,
+        float dt,
+        float hw,
+        float h,
+        ref Vector2 p,
+        ref Vector2 v,
+        ref bool grounded,
+        ref int groundBlock,
+        ref SurfaceKind surface)
+    {
+        v.Y = MathF.Min(v.Y + tuning.Gravity * dt, tuning.MaxFallSpeed);
+        bool wasGrounded = grounded;
+        grounded = false;
+        groundBlock = -1;
+
+        float dx = v.X * dt;
+        if (dx != 0f)
+        {
+            p.X += dx;
+            int hit = terrain.FirstOverlap(p.X - hw, p.Y - h, p.X + hw, p.Y);
+            if (hit >= 0)
+            {
+                Block b = terrain.Blocks[hit];
+                p.X = dx > 0f ? b.Left - hw : b.Right + hw;
+                v.X = wasGrounded ? 0f : -MathF.Sign(dx) * MathF.Max(MathF.Abs(v.X) * tuning.RestitutionWall, tuning.MinWallBounce);
+            }
+        }
+
+        float dy = v.Y * dt;
+        if (dy != 0f)
+        {
+            p.Y += dy;
+            int hit = terrain.FirstOverlap(p.X - hw, p.Y - h, p.X + hw, p.Y);
+            if (hit >= 0)
+            {
+                Block b = terrain.Blocks[hit];
+                if (dy > 0f)
+                {
+                    p.Y = b.Top;
+                    v.Y = 0f;
+                    if (!wasGrounded && b.Surface == SurfaceKind.Normal)
+                        v.X = 0f;
+                    grounded = true;
+                    groundBlock = hit;
+                    surface = b.Surface;
+                }
+                else
+                {
+                    p.Y = b.Bottom + h;
+                    v.Y = -v.Y * tuning.RestitutionCeiling;
+                }
+            }
+        }
+    }
+
+    private static int SimulateLandingFallback(
+        Terrain terrain,
+        Tuning tuning,
+        float dt,
+        Vector2 feet,
+        int dir,
+        int chargeTicks,
+        int maxAirTicks,
+        float maxDropPx)
+    {
         var c = new Climber(tuning, feet);
         int settle = (int)MathF.Ceiling(tuning.LandingRecovery / dt) + 2;
         for (int i = 0; i < settle; i++) c.Step(InputFrame.None, terrain, dt);
@@ -118,23 +238,54 @@ public sealed class NavGraph
         return -1;
     }
 
-    /// <summary>Fewest-jumps path (BFS) to any goal block, or null.</summary>
+    /// <summary>Fewest-jumps (BFS) or crowd-weighted (Dijkstra) path to any goal block, or null.</summary>
     public List<int>? FindPath(
         int from,
         Func<int, bool> isGoal,
         ISet<(int, int)>? blocked = null,
         Func<int, bool>? isNodeAvailable = null,
-        int forbiddenDir = 0)
+        int forbiddenDir = 0,
+        Func<int, float>? nodePenalty = null)
     {
         if (from < 0 || from >= _out.Length) return null;
         var prev = new int[_out.Length];
         Array.Fill(prev, -2);
         prev[from] = -1;
-        var queue = new Queue<int>();
-        queue.Enqueue(from);
-        while (queue.Count > 0)
+
+        if (nodePenalty is null)
         {
-            int cur = queue.Dequeue();
+            var queue = new Queue<int>();
+            queue.Enqueue(from);
+            while (queue.Count > 0)
+            {
+                int cur = queue.Dequeue();
+                if (isGoal(cur))
+                {
+                    var path = new List<int>();
+                    for (int n = cur; n != -1; n = prev[n]) path.Add(n);
+                    path.Reverse();
+                    return path;
+                }
+                foreach (int nxt in _out[cur])
+                {
+                    if (prev[nxt] != -2 || (blocked?.Contains((cur, nxt)) ?? false)) continue;
+                    if (isNodeAvailable != null && !isNodeAvailable(nxt)) continue;
+                    if (forbiddenDir != 0 && !HasAllowedLaunch(cur, nxt, forbiddenDir)) continue;
+                    prev[nxt] = cur;
+                    queue.Enqueue(nxt);
+                }
+            }
+            return null;
+        }
+
+        var dist = new float[_out.Length];
+        Array.Fill(dist, float.PositiveInfinity);
+        dist[from] = 0f;
+        var pq = new PriorityQueue<int, float>();
+        pq.Enqueue(from, 0f);
+        while (pq.TryDequeue(out int cur, out float curDist))
+        {
+            if (curDist > dist[cur] + 1e-4f) continue;
             if (isGoal(cur))
             {
                 var path = new List<int>();
@@ -144,11 +295,16 @@ public sealed class NavGraph
             }
             foreach (int nxt in _out[cur])
             {
-                if (prev[nxt] != -2 || (blocked?.Contains((cur, nxt)) ?? false)) continue;
+                if (blocked?.Contains((cur, nxt)) ?? false) continue;
                 if (isNodeAvailable != null && !isNodeAvailable(nxt)) continue;
                 if (forbiddenDir != 0 && !HasAllowedLaunch(cur, nxt, forbiddenDir)) continue;
-                prev[nxt] = cur;
-                queue.Enqueue(nxt);
+                float nd = curDist + 1f + MathF.Max(0f, nodePenalty(nxt));
+                if (nd < dist[nxt] - 1e-4f)
+                {
+                    dist[nxt] = nd;
+                    prev[nxt] = cur;
+                    pq.Enqueue(nxt, nd);
+                }
             }
         }
         return null;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using BounceBash.Core;
@@ -22,7 +23,8 @@ public sealed record MatchSetup(
     bool LocalAutopilot,
     int Seed,
     MapCombination Combination = MapCombination.CombinationA,
-    bool StartInTempleQa = false);
+    bool StartInTempleQa = false,
+    string GreyboxChunkId = "");
 
 /// <summary>
 /// Runs one match scene: renders <see cref="LevelBuilder"/> visuals, feeds keyboard/bot inputs to
@@ -32,6 +34,22 @@ public sealed record MatchSetup(
 /// </summary>
 public partial class MatchRunner : Node2D
 {
+    private static readonly ConcurrentDictionary<(string LevelId, int BlockCount, Tuning Tuning, float Dt), Lazy<(NavGraph Graph, HashSet<int> Reachable)>> NavCache = new();
+
+    public static (NavGraph Graph, HashSet<int> Reachable) GetOrBuildNav(LevelData level, Tuning tuning, float dt)
+    {
+        var key = (level.Id, level.Platforms.Count, tuning, dt);
+        return NavCache.GetOrAdd(key, _ => new Lazy<(NavGraph, HashSet<int>)>(() =>
+        {
+            var navTerrain = Terrain.FromLevel(level);
+            var graph = NavGraph.Build(navTerrain, tuning, dt);
+            float ts = level.TileSize;
+            var goalRect = (level.Goal.X * ts, level.Goal.Y * ts, (level.Goal.X + level.Goal.W) * ts, (level.Goal.Y + level.Goal.H) * ts);
+            var reachable = graph.ReachableTo(b => graph.IsGoalBlock(b, goalRect));
+            return (graph, reachable);
+        })).Value;
+    }
+
     private MatchSetup _setup = null!;
     private LevelData _level = null!;
     private Tuning _t = null!;
@@ -112,11 +130,7 @@ public partial class MatchRunner : Node2D
         }
 
         float dt = (float)(1.0 / Engine.PhysicsTicksPerSecond);
-        var navTerrain = Terrain.FromLevel(_level);
-        var graph = NavGraph.Build(navTerrain, _t, dt);
-        float ts = _level.TileSize;
-        var goalRect = (_level.Goal.X * ts, _level.Goal.Y * ts, (_level.Goal.X + _level.Goal.W) * ts, (_level.Goal.Y + _level.Goal.H) * ts);
-        var reachable = graph.ReachableTo(b => graph.IsGoalBlock(b, goalRect));
+        var (graph, reachable) = GetOrBuildNav(_level, _t, dt);
         Func<int, bool>? canClimb = reachable.Count > 0 ? reachable.Contains : null;
 
         _match = new Core.Match(_level, _t, _setup.Mode, _setup.Roster, _viewHeight, _setup.Seed, canClimb);

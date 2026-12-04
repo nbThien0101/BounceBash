@@ -40,6 +40,7 @@ public sealed class ItemController
     private float _nullifierCd;
     private float _lockCd;
     private float _recoveryCd;
+    private readonly float[] _anchorCd;
 
     /// <summary>Create controller for the match.</summary>
     public ItemController(LevelData level, Tuning tuning, Random rng)
@@ -52,6 +53,7 @@ public sealed class ItemController
             var a = level.ItemAnchors[i];
             _anchors.Add((i, a, a.X * ts, a.Y * ts));
         }
+        _anchorCd = new float[level.ItemAnchors.Count];
     }
 
     /// <summary>Currently active items in the world.</summary>
@@ -70,7 +72,7 @@ public sealed class ItemController
     {
         if (mode == MatchMode.Solo) return;
 
-        float camTop = camera.Top + 20f;
+        float camTop = camera.Top + 48f;
         float camBot = camera.Bottom - 12f;
 
         int aliveCount = 0;
@@ -89,6 +91,8 @@ public sealed class ItemController
         _nullifierCd = MathF.Max(0f, _nullifierCd - dt);
         _lockCd = MathF.Max(0f, _lockCd - dt);
         _recoveryCd = MathF.Max(0f, _recoveryCd - dt);
+        for (int i = 0; i < _anchorCd.Length; i++)
+            _anchorCd[i] = MathF.Max(0f, _anchorCd[i] - dt);
 
         // Clean inactive entries so ActiveItems list stays compact
         _items.RemoveAll(i => !i.Active);
@@ -101,16 +105,16 @@ public sealed class ItemController
             TrySpawnInBand(ItemEffectType.KineticNullifier, camTop, camBot, emit);
         }
 
-        // 2. Direction Lock (Global cap = 1 counting item + effect)
-        bool lockInWorld = _items.Any(i => i.Active && i.Type == ItemEffectType.DirectionLock);
-        if (!lockInWorld && !anyLockActive && _lockCd <= 0f)
+        // 2. Direction Lock (Global cap = 1 counting reachable item + active effect; offscreen-below items do not starve upper sectors)
+        bool lockInPlay = _items.Any(i => i.Active && i.Type == ItemEffectType.DirectionLock && i.Y <= camera.Bottom + 16f);
+        if (!lockInPlay && !anyLockActive && _lockCd <= 0f)
         {
             TrySpawnInBand(ItemEffectType.DirectionLock, camTop, camBot, emit);
         }
 
         // 3. Recovery Buff (R_max = max(0, N_alive - 1); reducing cap never removes already spawned items)
         int recoveryCap = Math.Max(0, aliveCount - 1);
-        int activeRecoveries = _items.Count(i => i.Active && i.Type == ItemEffectType.Recovery);
+        int activeRecoveries = _items.Count(i => i.Active && i.Type == ItemEffectType.Recovery && i.Y <= camera.Bottom + 16f);
         if (activeRecoveries < recoveryCap && _recoveryCd <= 0f)
         {
             TrySpawnInBand(ItemEffectType.Recovery, camTop, camBot, emit);
@@ -142,6 +146,7 @@ public sealed class ItemController
                     if (!p.Lives.TryRecover()) continue; // Full HP: cannot collect or trigger cooldown (GDD §1.2.2)
                     item.Active = false;
                     _recoveryCd = _t.RecoveryCooldown;
+                    StartAnchorCooldown(item.AnchorIndex, _t.RecoveryCooldown);
                     emit(new CoreEvent(CoreEventKind.ItemCollected, (sbyte)p.Index, Value: (int)ItemEffectType.Recovery));
                     break;
                 }
@@ -151,6 +156,7 @@ public sealed class ItemController
                     item.Active = false;
                     p.NullifierLeft = _t.NullifierDuration;
                     _nullifierCd = _t.NullifierCooldown;
+                    StartAnchorCooldown(item.AnchorIndex, _t.NullifierCooldown);
                     anyNullifierActive = true;
                     emit(new CoreEvent(CoreEventKind.ItemCollected, (sbyte)p.Index, Value: (int)ItemEffectType.KineticNullifier));
                     break;
@@ -163,6 +169,7 @@ public sealed class ItemController
 
                     item.Active = false;
                     _lockCd = _t.DirectionLockCooldown;
+                    StartAnchorCooldown(item.AnchorIndex, _t.DirectionLockCooldown);
                     anyLockActive = true;
                     var target = opponents[_rng.Next(opponents.Count)];
                     int dir = _rng.Next(2) == 0 ? -1 : 1;
@@ -174,11 +181,18 @@ public sealed class ItemController
         }
     }
 
+    private void StartAnchorCooldown(int anchorIndex, float typeCooldown)
+    {
+        if (anchorIndex >= 0 && anchorIndex < _anchorCd.Length)
+            _anchorCd[anchorIndex] = MathF.Max(_anchorCd[anchorIndex], MathF.Max(typeCooldown, 0.5f));
+    }
+
     private void TrySpawnInBand(ItemEffectType type, float camTop, float camBot, Action<CoreEvent> emit)
     {
         var eligible = _anchors.Where(a =>
             a.Y >= camTop && a.Y <= camBot
             && (a.Data.Effect == type || a.Data.RandomPool)
+            && _anchorCd[a.Index] <= 0f
             && !_items.Any(w => w.Active && w.AnchorIndex == a.Index))
             .ToList();
 

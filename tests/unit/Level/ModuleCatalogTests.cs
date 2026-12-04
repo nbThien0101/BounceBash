@@ -160,4 +160,112 @@ public class ModuleCatalogTests
         Assert.Equal(OutcomeKind.Win, m.Outcome);
         Assert.Equal(OutcomeReason.Potion, m.Reason);
     }
+
+    [Fact]
+    public void ForestAndMountain_ComplyWithMapDesignLanguage()
+    {
+        var t = Tuning.GddPreset();
+
+        var f0 = ModuleCatalog.BuildSingleModule("Forest0");
+        var f1 = ModuleCatalog.BuildSingleModule("Forest1");
+        var m0 = ModuleCatalog.BuildSingleModule("Mountain0");
+        var m1 = ModuleCatalog.BuildSingleModule("Mountain1");
+
+        // Forest: NO SurfaceKind.Slick (L) and NO C ceiling blocks; items strictly on off-route B* branches
+        foreach (var forest in new[] { f0, f1 })
+        {
+            Assert.DoesNotContain(forest.Platforms, p => p.Surface == SurfaceKind.Slick);
+            Assert.DoesNotContain(forest.Platforms, p => p.Kind.Equals("C", StringComparison.OrdinalIgnoreCase));
+            Assert.NotEmpty(forest.ItemAnchors);
+            Assert.All(forest.ItemAnchors, a => Assert.StartsWith("B", a.Tag ?? ""));
+        }
+        Assert.Contains(f1.Platforms, p => (p.Tag ?? "").StartsWith("P", StringComparison.Ordinal));
+        Assert.True(f1.ItemAnchors.Count(a => (a.Tag ?? "").StartsWith("B", StringComparison.Ordinal)) >= 3);
+
+        // Mountain0: >= 20 standable ledges, >= 2 Slick (L), >= 6 RandomPool=true anchors (all RandomPool=true)
+        int m0Standable = m0.Platforms.Count(p => !p.Kind.Equals("W", StringComparison.OrdinalIgnoreCase) && !p.Kind.Equals("C", StringComparison.OrdinalIgnoreCase) && !p.Kind.Equals("ground", StringComparison.OrdinalIgnoreCase));
+        Assert.True(m0Standable >= 20, $"Expected Mountain0 >= 20 standable ledges, got {m0Standable}");
+        Assert.True(m0.Platforms.Count(p => p.Surface == SurfaceKind.Slick) >= 2);
+        Assert.True(m0.ItemAnchors.Count >= 6);
+        Assert.All(m0.ItemAnchors, a => Assert.True(a.RandomPool));
+
+        // Mountain1: >= 28 standable ledges, narrower S platforms than Mountain0, >= 3 L, >= 2 C, >= 2 interior W, >= 8 RandomPool=true anchors
+        int m1Standable = m1.Platforms.Count(p => !p.Kind.Equals("W", StringComparison.OrdinalIgnoreCase) && !p.Kind.Equals("C", StringComparison.OrdinalIgnoreCase) && !p.Kind.Equals("ground", StringComparison.OrdinalIgnoreCase));
+        Assert.True(m1Standable >= 28, $"Expected Mountain1 >= 28 standable ledges, got {m1Standable}");
+        float m0AvgS = m0.Platforms.Where(p => p.Kind == "S" && p.Tag != "EXIT").Average(p => p.W);
+        float m1AvgS = m1.Platforms.Where(p => p.Kind == "S" && p.Tag != "EXIT").Average(p => p.W);
+        Assert.True(m1AvgS < m0AvgS, $"Expected Mountain1 avg S width ({m1AvgS:0.00}) < Mountain0 ({m0AvgS:0.00})");
+        Assert.True(m1.Platforms.Count(p => p.Surface == SurfaceKind.Slick) >= 3);
+        Assert.True(m1.Platforms.Count(p => p.Kind.Equals("C", StringComparison.OrdinalIgnoreCase)) >= 2);
+        Assert.True(m1.Platforms.Count(p => p.Kind.Equals("W", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.Tag)) >= 2);
+        Assert.True(m1.ItemAnchors.Count >= 8);
+        Assert.All(m1.ItemAnchors, a => Assert.True(a.RandomPool));
+
+        // CV-05: Every F catcher across all 4 modules has a valid NavGraph path back to Exit
+        foreach (var lvl in new[] { f0, f1, m0, m1 })
+        {
+            var terrain = Terrain.FromLevel(lvl);
+            var graph = NavGraph.Build(terrain, t, Dt);
+            var m = new Core.Match(lvl, t, MatchMode.Solo, new[] { new PlayerSlot("BOT", true) }, 360f);
+            var brain = new BotBrain(graph, m, 0, new Random(1));
+            for (int i = 0; i < lvl.Platforms.Count; i++)
+            {
+                if (!lvl.Platforms[i].Kind.Equals("F", StringComparison.OrdinalIgnoreCase)) continue;
+                var fPath = graph.FindPath(i, brain.IsGoalBlock);
+                Assert.True(fPath is not null, $"{lvl.Id}: catcher F '{lvl.Platforms[i].Tag}' has no NavGraph recovery path to Exit.");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("Forest0")]
+    [InlineData("Mountain1")]
+    [InlineData("Temple0")]
+    public void NavGraph_SimulateLanding_MatchesRealClimberExactly(string moduleId)
+    {
+        var level = ModuleCatalog.BuildSingleModule(moduleId);
+        var t = Tuning.GddPreset();
+        var terrain = Terrain.FromLevel(level);
+        float hw = t.ColliderWidth / 2f;
+        int maxTicks = (int)MathF.Round(t.ChargeUpTime / Dt) + 1;
+        int settle = (int)MathF.Ceiling(t.LandingRecovery / Dt) + 2;
+
+        for (int from = 0; from < terrain.Blocks.Count; from++)
+        {
+            Block b = terrain.Blocks[from];
+            if (!b.Standable) continue;
+            for (float x = b.Left + hw + 1f; x <= b.Right - hw - 1f; x += 24f)
+            {
+                if (terrain.FirstOverlap(x - hw, b.Top - t.ColliderHeight, x + hw, b.Top) >= 0) continue;
+                var feet = new System.Numerics.Vector2(x, b.Top);
+                foreach (int dir in new[] { -1, 1 })
+                for (int n = 1; n <= maxTicks; n += 4)
+                {
+                    int fast = NavGraph.SimulateLanding(terrain, t, Dt, feet, dir, n, maxDropPx: 440f);
+
+                    var c = new Climber(t, feet);
+                    for (int s = 0; s < settle; s++) c.Step(InputFrame.None, terrain, Dt);
+                    int slow = -1;
+                    if (c.Grounded)
+                    {
+                        var hold = new InputFrame(dir < 0, dir > 0, true);
+                        for (int k = 0; k < n; k++) c.Step(hold, terrain, Dt);
+                        c.Step(hold with { Jump = false }, terrain, Dt);
+                        if (!c.Grounded)
+                        {
+                            float dropLimit = feet.Y + 440f;
+                            for (int k = 0; k < 240; k++)
+                            {
+                                c.Step(InputFrame.None, terrain, Dt);
+                                if (c.Grounded && MathF.Abs(c.Velocity.X) < 1f) { slow = c.GroundBlock; break; }
+                                if (c.Position.Y > terrain.Height + 64f || c.Position.Y > dropLimit) break;
+                            }
+                        }
+                    }
+
+                    Assert.Equal(slow, fast);
+                }
+            }
+        }
+    }
 }

@@ -59,6 +59,9 @@ public sealed class JumpController
     /// <summary>True when Jump must be released and pressed again before charging (set after respawn).</summary>
     public bool RequireRepress { get; private set; }
 
+    /// <summary>True while landing recovery prevents starting a new jump charge.</summary>
+    public bool IsInLandingRecovery => _landingRecoveryLeft > 0f;
+
     /// <summary>Normalised charge q of the current charge, 0 when not charging.</summary>
     public float ChargeQ => IsCharging ? ChargeCurve.Q(ChargeTime, _tuning.ChargeUpTime, _tuning.ChargeDownTime) : 0f;
 

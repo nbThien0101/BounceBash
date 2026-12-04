@@ -108,4 +108,35 @@ public class ClimberTests
         Assert.Equal(explicitCancel, InputFrame.Unpack(explicitCancel.Pack()));
         Assert.Equal(0, InputFrame.None.Pack());
     }
+
+    [Fact]
+    public void LandingOnNormalPlatform_StopsHorizontalInertiaImmediately()
+    {
+        var terrain = new Terrain(new[] { new Block(0f, 300f, 640f, 332f, SurfaceKind.Normal, true) }, 640f, 360f);
+        var c = new Climber(T, new Vector2(200f, 299f)) { Velocity = new Vector2(210f, 120f) };
+
+        c.Step(InputFrame.None, terrain, Dt);
+
+        Assert.True(c.Grounded);
+        Assert.Equal(0f, c.Velocity.X);
+        float landX = c.Position.X;
+        for (int i = 0; i < 5; i++) c.Step(InputFrame.None, terrain, Dt);
+        Assert.Equal(landX, c.Position.X);
+    }
+
+    [Fact]
+    public void LandingOnSlickPlatform_PreservesHorizontalSlideInertia()
+    {
+        var terrain = new Terrain(new[] { new Block(0f, 300f, 640f, 332f, SurfaceKind.Slick, true) }, 640f, 360f);
+        var c = new Climber(T, new Vector2(200f, 299f)) { Velocity = new Vector2(210f, 120f) };
+
+        c.Step(InputFrame.None, terrain, Dt);
+
+        Assert.True(c.Grounded);
+        Assert.Equal(SurfaceKind.Slick, c.Surface);
+        Assert.True(c.Velocity.X > 150f);
+        float prevVx = c.Velocity.X;
+        c.Step(InputFrame.None, terrain, Dt);
+        Assert.Equal(MathF.Max(0f, prevVx - T.SlickDeceleration * Dt), c.Velocity.X, 3);
+    }
 }

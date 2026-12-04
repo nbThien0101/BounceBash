@@ -98,6 +98,123 @@ public static class ModuleCatalog
         return level;
     }
 
+    /// <summary>
+    /// Build a standalone 40×22.5-tile (640×360 px) single-frame greybox level for any of the
+    /// four Rừng/Núi QA/QC draft chunks (PDF pages 2–5). Offset by +2.5 tiles in Y so the 40×20
+    /// draft grid sits cleanly below the 40 px top HUD strip.
+    /// </summary>
+    public static LevelData BuildGreyboxChunk(string chunkId)
+    {
+        const int oy = 3;
+        string norm = chunkId.Trim().ToLowerInvariant();
+        var (id, theme, spawnX, spawnY, goalX, goalY, goalW) = norm switch
+        {
+            "forest0" => ("greybox_forest0", SectorTheme.Forest, 18.5f, 19f + oy, 8, 2 + oy, 8),
+            "forest1" => ("greybox_forest1", SectorTheme.Forest, 19.5f, 19f + oy, 10, 2 + oy, 10),
+            "mountain0" => ("greybox_mountain0", SectorTheme.Mountain, 18.5f, 19f + oy, 18, 2 + oy, 8),
+            "mountain1" => ("greybox_mountain1", SectorTheme.Mountain, 16.5f, 19f + oy, 15, 2 + oy, 8),
+            _ => throw new ArgumentException($"Unknown greybox chunk '{chunkId}'. Expected Forest0, Forest1, Mountain0, or Mountain1.", nameof(chunkId)),
+        };
+
+        var level = new LevelData
+        {
+            Id = id,
+            CatalogVersion = LevelData.CurrentCatalogVersion,
+            TileSize = TileSize,
+            WidthTiles = SectorWidthTiles,
+            HeightTiles = 23,
+            RoofCapTiles = 0f,
+            Spawn = new TilePoint { X = spawnX, Y = spawnY },
+            SpawnSpacing = 1.5f,
+            Goal = new TileRect { X = goalX, Y = goalY - 2, W = goalW, H = 2 },
+        };
+
+        level.Sectors.Add(new SectorMetaData
+        {
+            SectorIndex = 0,
+            ModuleId = chunkId,
+            DisplayTitle = $"GREYBOX · {chunkId}",
+            Theme = theme,
+            TopTileY = 0,
+            HeightTiles = 23,
+        });
+
+        // Outer bounce walls along full 368px frame
+        AddBlock(level, 0, 0f, 0f, 2f, 23f, "W", respawn: false);
+        AddBlock(level, 0, 38f, 0f, 2f, 23f, "W", respawn: false);
+
+        switch (norm)
+        {
+            case "forest0":
+                AppendDraftForest0Chunk(level, 0, oy);
+                break;
+            case "forest1":
+                AppendDraftForest1Chunk(level, 0, oy);
+                break;
+            case "mountain0":
+                AppendDraftMountain0Chunk(level, 0, oy);
+                break;
+            case "mountain1":
+                AppendDraftMountain1Chunk(level, 0, oy);
+                break;
+        }
+
+        level.Validate();
+        return level;
+    }
+
+    private static void AppendDraftForest0Chunk(LevelData level, int by, float cy)
+    {
+        AddBlock(level, by, 15, cy + 19, 8, 1, "R", tag: "C1_E");
+        AddBlock(level, by, 7, cy + 13, 7, 1, "S", tag: "C1_S");
+        AddBlock(level, by, 16, cy + 7, 8, 1, "R", tag: "C1_R");
+        AddBlock(level, by, 8, cy + 2, 8, 1, "S", tag: "C1_X");
+        AddBlock(level, by, 24, cy + 16, 5, 1, "S", tag: "C1_B");
+        AddBlock(level, by, 32, cy + 11, 4, 1, "S", respawn: false, tag: "B1_ITEM");
+        AddItem(level, by, 34f, cy + 9.5f, ItemEffectType.KineticNullifier, tag: "B1_NULL");
+        AddBlock(level, by, 25, cy + 19, 8, 1, "F", tag: "C1_F");
+    }
+
+    private static void AppendDraftForest1Chunk(LevelData level, int by, float cy)
+    {
+        AddBlock(level, by, 16, cy + 19, 9, 1, "R", tag: "C1_E");
+        AddBlock(level, by, 8, cy + 15, 7, 1, "S", tag: "C1_A");
+        AddBlock(level, by, 15, cy + 10, 6, 1, "S", tag: "C1_B");
+        AddBlock(level, by, 5, cy + 6, 7, 1, "S", respawn: false, tag: "B2_ITEM");
+        AddItem(level, by, 8.5f, cy + 4.5f, ItemEffectType.KineticNullifier, tag: "B2_NULL");
+        AddBlock(level, by, 10, cy + 2, 10, 1, "S", tag: "C1_X");
+        AddBlock(level, by, 28, cy + 12, 4, 1, "S", tag: "C1_K");
+        AddBlock(level, by, 20, cy + 6, 5, 1, "S", tag: "P1_AMBUSH");
+        AddBlock(level, by, 33, cy + 18, 5, 1, "F", tag: "C1_F");
+    }
+
+    private static void AppendDraftMountain0Chunk(LevelData level, int by, float cy)
+    {
+        AddBlock(level, by, 15, cy + 19, 8, 1, "R", tag: "C1_E");
+        AddBlock(level, by, 4, cy + 14, 6, 1, "S", tag: "C1_A");
+        AddBlock(level, by, 7, cy + 8, 7, 1, "R", tag: "C1_R");
+        AddItem(level, by, 10.5f, cy + 6.5f, ItemEffectType.KineticNullifier, randomPool: true, tag: "M0_I3");
+        AddBlock(level, by, 22, cy + 13, 6, 1, "S", tag: "C1_B");
+        AddBlock(level, by, 18, cy + 2, 8, 1, "S", tag: "C1_X");
+        AddBlock(level, by, 11, cy + 18, 5, 1, "F", tag: "C1_F");
+    }
+
+    private static void AppendDraftMountain1Chunk(LevelData level, int by, float cy)
+    {
+        AddBlock(level, by, 13, cy + 19, 8, 1, "R", tag: "C1_E");
+        AddBlock(level, by, 6, cy + 14, 7, 1, "S", tag: "C1_A");
+        AddBlock(level, by, 13, cy + 10, 6, 1, "S", tag: "C1_B");
+        AddBlock(level, by, 6, cy + 6, 7, 1, "R", tag: "C1_R");
+        AddItem(level, by, 9.5f, cy + 4.5f, ItemEffectType.KineticNullifier, randomPool: true, tag: "M1_I4");
+        AddBlock(level, by, 15, cy + 2, 8, 1, "S", tag: "C1_X");
+        AddBlock(level, by, 24, cy + 13, 5, 1, "S", tag: "C1_K");
+        AddBlock(level, by, 30, cy + 7, 5, 1, "S", SurfaceKind.Slick, tag: "C1_L");
+        AddBlock(level, by, 35, cy + 7, 2, 1, "S", SurfaceKind.Normal, tag: "C1_H");
+        AddBlock(level, by, 20, cy + 6, 2, 3, "C", respawn: false, tag: "C1_C");
+        AddBlock(level, by, 32, cy + 18, 5, 1, "F", tag: "C1_F");
+        AddItem(level, by, 34.5f, cy + 16.5f, ItemEffectType.Recovery, randomPool: true, tag: "M1_I3");
+    }
+
     private static void AppendModule(
         LevelData level,
         string moduleId,
@@ -201,32 +318,33 @@ public static class ModuleCatalog
 
     private static void BuildForest0(LevelData level, int by, float sectorBottomPx)
     {
-        // Chunk 3 (Entry 60..80): wide readable zig-zag + catcher F1 + bounce wall W1 (no L in Forest)
-        AddBlock(level, by, 6, 72, 9, 1, "S", tag: "S1");
-        AddBlock(level, by, 18, 66, 9, 1, "S", tag: "S2");
-        AddBlock(level, by, 28, 61, 8, 1, "F", tag: "F1");
-        AddBlock(level, by, 36, 51, 2, 10, "W", respawn: false, tag: "W1");
+        // Chunk 3 (Entry 60..80): wide forgiving zig-zag (no L/C in Forest), catcher F1, intro bounce wall W1 + safe alternative S2_ALT + early off-route B0
+        AddBlock(level, by, 5, 72, 9, 1, "S", tag: "S1");
+        AddBlock(level, by, 2, 67, 5, 1, "S", respawn: false, tag: "B0_ITEM");
+        AddItem(level, by, 4.5f, 65.5f, ItemEffectType.DirectionLock, tag: "B0_LOCK");
+        AddBlock(level, by, 18, 67, 9, 1, "S", tag: "S2");
+        AddBlock(level, by, 29, 70, 7, 1, "F", tag: "F1");
+        AddBlock(level, by, 35, 61, 2, 9, "W", respawn: false, tag: "W1");
+        AddBlock(level, by, 6, 63, 8, 1, "S", tag: "S2_ALT");
 
-        // Chunk 2 (Challenge 1 40..60): rope-bridge rest R, main branch vs off-route item branch B_ITEM
-        AddBlock(level, by, 15, 56, 10, 1, "R", tag: "R");
-        AddBlock(level, by, 4, 50, 9, 1, "S", tag: "S3");
-        AddBlock(level, by, 29, 50, 7, 1, "S", tag: "B_ITEM");
-        AddItem(level, by, 32.5f, 48.5f, ItemEffectType.KineticNullifier, tag: "B_ITEM");
-        AddBlock(level, by, 15, 45, 9, 1, "S", tag: "S4");
-        AddItem(level, by, 19.5f, 43.5f, ItemEffectType.Recovery, tag: "S4_REC");
-        AddBlock(level, by, 4, 40, 8, 1, "S", tag: "S5");
+        // Chunk 2 (Challenge 1 40..60): PDF Page 2 "Ngã rẽ dưới tán cây" (E -> S -> R -> X vs E -> B -> I -> R -> X, F -> E)
+        AppendDraftForest0Chunk(level, by, 40f);
 
-        // Chunk 1 (Challenge 2 20..40): canopy progression preserving Forest0 pacing
-        AddBlock(level, by, 16, 35, 9, 1, "S", tag: "S6");
-        AddBlock(level, by, 28, 30, 8, 1, "F", tag: "F2");
-        AddBlock(level, by, 36, 20, 2, 10, "W", respawn: false, tag: "W2");
-        AddBlock(level, by, 15, 25, 9, 1, "R", tag: "R2");
-        AddItem(level, by, 19.5f, 23.5f, ItemEffectType.Recovery, tag: "B2_REC");
-        AddBlock(level, by, 4, 20, 8, 1, "S", tag: "S7");
+        // Chunk 1 (Challenge 2 20..40): clean seam from C1_X (8..16, y=42) -> S5 (20, 37) with clear headroom above C1_X
+        AddBlock(level, by, 20, 37, 8, 1, "S", tag: "S5");
+        AddBlock(level, by, 10, 32, 10, 1, "R", tag: "R2");
+        AddBlock(level, by, 27, 35, 7, 1, "F", tag: "F3");
+        AddBlock(level, by, 4, 26, 8, 1, "S", tag: "S6");
+        AddBlock(level, by, 28, 27, 7, 1, "S", respawn: false, tag: "B2_ITEM");
+        AddItem(level, by, 31.5f, 25.5f, ItemEffectType.Recovery, tag: "B2_REC");
+        AddBlock(level, by, 35, 16, 2, 10, "W", respawn: false, tag: "W2");
+        AddBlock(level, by, 16, 21, 9, 1, "S", tag: "S7");
 
-        // Chunk 0 (Exit 0..20): unified off-center LEFT top step (centerX=176, w=120, y=-1208 -> 72 px below seam)
-        AddBlock(level, by, 15, 15, 7, 1, "S", tag: "S8");
-        AddBlock(level, by, 23, 9.5f, 8, 1, "S", tag: "S9");
+        // Chunk 0 (Exit 0..20): off-route left item branch B3 + unified off-center LEFT top step (centerX=176, w=120, y=-1208 -> 72 px below seam)
+        AddBlock(level, by, 4, 15, 5, 1, "S", respawn: false, tag: "B3_ITEM");
+        AddItem(level, by, 6.5f, 13.5f, ItemEffectType.DirectionLock, tag: "B3_LOCK");
+        AddBlock(level, by, 26, 15, 8, 1, "S", tag: "S8");
+        AddBlock(level, by, 17, 10, 8, 1, "S", tag: "S9");
         AddPxBlock(level, sectorBottomPx, 176f, -1208f, 120f, 16f, "S", tag: "EXIT");
     }
 
@@ -235,68 +353,72 @@ public static class ModuleCatalog
         if (addUnifiedGate)
             AddPxBlock(level, sectorBottomPx, 320f, -18f, 184f, 18f, "R", tag: "E");
 
-        // Entry chunk (60..80): fast center-left climb vs right Recovery detour B1_ITEM
-        AddBlock(level, by, 6, 72, 7, 1, "S", tag: "S1");
-        AddBlock(level, by, 28, 71, 6, 1, "S", tag: "B1_ITEM");
-        AddItem(level, by, 31f, 69.5f, ItemEffectType.Recovery, tag: "B1_REC");
-        AddBlock(level, by, 17, 66, 7, 1, "S", tag: "S2");
-        AddBlock(level, by, 28, 61, 7, 1, "F", tag: "F1");
+        // Entry chunk (60..80): left stable vs right fast climb + off-route B1 item detour + F1 -> clean approach to C1_E (16..25, y=59)
+        AddBlock(level, by, 6, 73, 7, 1, "S", tag: "S1_L");
+        AddBlock(level, by, 26, 72, 6, 1, "S", tag: "S1_R");
+        AddBlock(level, by, 31, 66, 6, 1, "S", respawn: false, tag: "B1_ITEM");
+        AddItem(level, by, 34f, 64.5f, ItemEffectType.Recovery, tag: "B1_REC");
+        AddBlock(level, by, 15, 67, 7, 1, "S", tag: "S2_L");
+        AddBlock(level, by, 4, 65, 7, 1, "F", tag: "F1");
+        AddBlock(level, by, 26, 64, 6, 1, "S", tag: "S2_FAST");
 
-        // Challenge 1 (40..60): split canopy, off-route B2_BUFF (Nullifier) left, P_AMBUSH (Lock) right + W1
-        AddBlock(level, by, 15, 56, 8, 1, "R", tag: "R");
-        AddBlock(level, by, 6, 50, 7, 1, "S", tag: "S3");
-        AddBlock(level, by, 2, 44, 4, 1, "S", respawn: false, tag: "B2_BUFF");
-        AddItem(level, by, 4f, 42.5f, ItemEffectType.KineticNullifier, tag: "B2_NULL");
-        AddBlock(level, by, 29, 48, 6, 1, "S", tag: "P_AMBUSH");
-        AddItem(level, by, 32f, 46.5f, ItemEffectType.DirectionLock, tag: "P_LOCK");
-        AddBlock(level, by, 36, 37, 2, 11, "W", respawn: false, tag: "W1");
-        AddBlock(level, by, 17, 44, 7, 1, "S", tag: "S4");
+        // Challenge 1 (40..60): PDF Page 3 "Hai tầng chạc cây" (K-J narrow vs A-B-D wide loop, F -> E)
+        AppendDraftForest1Chunk(level, by, 40f);
 
-        // Challenge 2 (20..40): fast narrow canopy & side item branch B3
-        AddBlock(level, by, 27, 38, 7, 1, "S", tag: "S5");
-        AddBlock(level, by, 16, 32, 7, 1, "S", tag: "S6");
-        AddBlock(level, by, 3, 29, 6, 1, "S", respawn: false, tag: "B3_ITEM");
-        AddItem(level, by, 6f, 27.5f, ItemEffectType.Recovery, tag: "B3_REC");
-        AddBlock(level, by, 29, 26, 6, 1, "S", tag: "P2_AMBUSH");
-        AddItem(level, by, 32f, 24.5f, ItemEffectType.DirectionLock, tag: "P2_LOCK");
-        AddBlock(level, by, 4, 24, 8, 1, "F", tag: "F2");
-        AddBlock(level, by, 16, 19, 7, 1, "S", tag: "S7");
+        // Challenge 2 (20..40): clean seam from C1_X (10..20, y=42) -> S5_L / S5_FAST with open headroom above C1_X
+        AddBlock(level, by, 3, 36, 6, 1, "S", tag: "S5_L");
+        AddBlock(level, by, 24, 36, 6, 1, "S", tag: "S5_FAST");
+        AddBlock(level, by, 14, 31, 8, 1, "R", tag: "R2");
+        AddBlock(level, by, 2, 26, 5, 1, "S", respawn: false, tag: "B3_ITEM");
+        AddItem(level, by, 4.5f, 24.5f, ItemEffectType.DirectionLock, tag: "B3_LOCK");
+        AddBlock(level, by, 12, 25, 6, 1, "S", tag: "S6_L");
+        AddBlock(level, by, 16, 29, 7, 1, "F", tag: "F3");
+        AddBlock(level, by, 28, 24, 6, 1, "S", tag: "P2_AMBUSH");
+        AddBlock(level, by, 35, 22, 2, 11, "W", respawn: false, tag: "W1");
+        AddBlock(level, by, 33, 18, 5, 1, "S", respawn: false, tag: "B4_ITEM");
+        AddItem(level, by, 35.5f, 16.5f, ItemEffectType.Recovery, tag: "B4_REC");
+        AddBlock(level, by, 16, 19, 8, 1, "R", tag: "R3");
 
         // Exit (0..20): unified off-center RIGHT top step (centerX=472, w=112, y=-1208) launching onto Temple Gate
-        AddBlock(level, by, 27, 14, 7, 1, "S", tag: "S8");
-        AddBlock(level, by, 18, 9.5f, 7, 1, "S", tag: "S9");
+        AddBlock(level, by, 27, 14, 7, 1, "S", tag: "S7");
+        AddBlock(level, by, 18, 9.5f, 7, 1, "S", tag: "S8");
         AddPxBlock(level, sectorBottomPx, 472f, -1208f, 112f, 16f, "S", tag: "EXIT");
     }
 
     private static void BuildMountain0(LevelData level, int by, float sectorBottomPx)
     {
-        // Entry (60..80): readable stone steps, rest R, side item pocket
-        AddBlock(level, by, 25, 72, 8, 1, "S", tag: "S1");
-        AddBlock(level, by, 15, 66, 8, 1, "S", tag: "S2");
-        AddBlock(level, by, 31, 63, 5, 1, "S", respawn: false, tag: "I_SIDE");
-        AddItem(level, by, 33.5f, 61.5f, ItemEffectType.DirectionLock, randomPool: true, tag: "M0_I1");
-        AddBlock(level, by, 4, 60, 8, 1, "R", tag: "R");
-        AddItem(level, by, 8f, 58.5f, ItemEffectType.Recovery, randomPool: true, tag: "M0_I2");
+        // Entry (60..80): dense readable stone stepping clusters -> clean approach to C1_E (15..23, y=59)
+        AddBlock(level, by, 13, 73, 6, 1, "S", tag: "S1_A");
+        AddBlock(level, by, 4, 71, 5, 1, "S", tag: "S1_ALT_L");
+        AddBlock(level, by, 28, 72, 5.5f, 1, "S", tag: "S1_ALT_R");
+        AddItem(level, by, 30.75f, 70.5f, ItemEffectType.DirectionLock, randomPool: true, tag: "M0_I1");
+        AddBlock(level, by, 21, 67, 6, 1, "S", tag: "S2");
+        AddBlock(level, by, 4, 65, 5, 1, "S", tag: "S2_ALT_L");
+        AddBlock(level, by, 27, 63, 6, 1, "S", tag: "S2_MID_R");
+        AddItem(level, by, 30f, 61.5f, ItemEffectType.Recovery, randomPool: true, tag: "M0_I2");
 
-        // Challenge 1 (40..60): catcher F1, bounce wall W1, first Low-Friction L1
-        AddBlock(level, by, 16, 55, 8, 1, "F", tag: "F1");
-        AddBlock(level, by, 27, 49, 8, 1, "S", tag: "S3");
-        AddItem(level, by, 31f, 47.5f, ItemEffectType.KineticNullifier, randomPool: true, tag: "M0_I3");
-        AddBlock(level, by, 36, 38, 2, 11, "W", respawn: false, tag: "W1");
-        AddBlock(level, by, 15, 44, 8, 1, "S", SurfaceKind.Slick, tag: "L1");
-        AddBlock(level, by, 4, 39, 7, 1, "S", tag: "S4");
+        // Challenge 1 (40..60): PDF Page 4 "Vách dội cạnh yên đá" (B -> R vs A -> W -> R, F -> A)
+        AppendDraftMountain0Chunk(level, by, 40f);
 
-        // Challenge 2 (20..40): rest R2, F2 catcher, W2, second L2
-        AddBlock(level, by, 16, 34, 8, 1, "R", tag: "R2");
-        AddBlock(level, by, 27, 29, 8, 1, "F", tag: "F2");
-        AddBlock(level, by, 36, 18, 2, 11, "W", respawn: false, tag: "W2");
-        AddBlock(level, by, 15, 25, 8, 1, "S", SurfaceKind.Slick, tag: "L2");
-        AddItem(level, by, 19f, 23.5f, ItemEffectType.Recovery, randomPool: true, tag: "M0_I4");
-        AddBlock(level, by, 4, 20, 8, 1, "S", tag: "S5");
+        // Challenge 2 (20..40): clean seam from C1_X (18..26, y=42) -> R2 / F2 with open headroom above C1_X
+        AddBlock(level, by, 6, 36, 8, 1, "R", tag: "R2");
+        AddItem(level, by, 10f, 34.5f, ItemEffectType.Recovery, randomPool: true, tag: "M0_I4");
+        AddBlock(level, by, 28, 36, 7, 1, "F", tag: "F2");
+        AddBlock(level, by, 16, 30, 6, 1, "S", SurfaceKind.Slick, tag: "L1");
+        AddBlock(level, by, 4, 29, 5.5f, 1, "S", tag: "S5_L");
+        AddBlock(level, by, 28, 29, 5.5f, 1, "S", tag: "S5_R");
+        AddItem(level, by, 30.75f, 27.5f, ItemEffectType.DirectionLock, randomPool: true, tag: "M0_I5");
+        AddBlock(level, by, 2, 18, 2, 10, "W", respawn: false, tag: "W2");
+        AddBlock(level, by, 15, 24, 6, 1, "S", SurfaceKind.Slick, tag: "L2");
+        AddBlock(level, by, 5, 19, 5.5f, 1, "S", tag: "S6_L");
+        AddItem(level, by, 7.75f, 17.5f, ItemEffectType.KineticNullifier, randomPool: true, tag: "M0_I6");
+        AddBlock(level, by, 27, 19, 5.5f, 1, "S", tag: "S6_R");
 
         // Exit (0..20): unified off-center LEFT top step (centerX=168, w=116, y=-1208)
-        AddBlock(level, by, 12, 15, 7, 1, "S", tag: "S6");
-        AddBlock(level, by, 21, 9.5f, 8, 1, "S", tag: "S7");
+        AddBlock(level, by, 16, 14, 6, 1, "S", tag: "S7");
+        AddBlock(level, by, 29, 13, 5, 1, "S", tag: "S7_ALT_R");
+        AddItem(level, by, 31.5f, 11.5f, ItemEffectType.Recovery, randomPool: true, tag: "M0_I7");
+        AddBlock(level, by, 21, 9.5f, 6, 1, "S", tag: "S8");
         AddPxBlock(level, sectorBottomPx, 168f, -1208f, 116f, 16f, "S", tag: "EXIT");
     }
 
@@ -305,38 +427,42 @@ public static class ModuleCatalog
         if (addUnifiedGate)
             AddPxBlock(level, sectorBottomPx, 320f, -18f, 184f, 18f, "R", tag: "E");
 
-        // Entry (60..80): irregular narrow crags + body-block escape ledges ESC_L / ESC_R + random anchors
-        AddBlock(level, by, 26, 72, 6, 1, "S", tag: "S1");
-        AddBlock(level, by, 5, 70, 5, 1, "S", tag: "ESC_L");
-        AddItem(level, by, 7.5f, 68.5f, ItemEffectType.DirectionLock, randomPool: true, tag: "M1_I1");
-        AddBlock(level, by, 16, 66, 6, 1, "S", tag: "S2");
-        AddBlock(level, by, 30, 62, 5, 1, "S", tag: "ESC_R");
-        AddBlock(level, by, 6, 60, 7, 1, "R", tag: "R");
+        // Entry (60..80): dense irregular crags + ESC_R + interior wall W1 + clean approach to C1_E (13..21, y=59)
+        AddBlock(level, by, 5, 73, 4.5f, 1, "S", tag: "S1_L");
+        AddBlock(level, by, 15, 72, 4.5f, 1, "S", tag: "S1_MID");
+        AddBlock(level, by, 29, 73, 4.5f, 1, "S", tag: "S1_R");
+        AddItem(level, by, 31.25f, 71.5f, ItemEffectType.DirectionLock, randomPool: true, tag: "M1_I1");
+        AddBlock(level, by, 5, 65, 4.5f, 1, "S", tag: "S2_DEC_L");
+        AddBlock(level, by, 23, 64, 5, 1, "S", tag: "S2_MAIN");
+        AddBlock(level, by, 31, 65, 4, 1, "S", tag: "ESC_R");
+        AddItem(level, by, 33f, 63.5f, ItemEffectType.Recovery, randomPool: true, tag: "M1_I2");
+        AddBlock(level, by, 36, 65, 2, 9, "W", respawn: false, tag: "W1");
 
-        // Challenge 1 (40..60): ceiling C1 forcing angled jump out of R, catcher F1, W1, L1, I_TOP_L
-        AddBlock(level, by, 2, 52, 6, 1, "C", respawn: false, tag: "C1");
-        AddBlock(level, by, 16, 55, 8, 1, "F", tag: "F1");
-        AddItem(level, by, 20f, 53.5f, ItemEffectType.Recovery, randomPool: true, tag: "M1_I2");
-        AddBlock(level, by, 28, 49, 6, 1, "S", tag: "S3");
-        AddItem(level, by, 31f, 47.5f, ItemEffectType.KineticNullifier, randomPool: true, tag: "M1_I3");
-        AddBlock(level, by, 36, 38, 2, 11, "W", respawn: false, tag: "W1");
-        AddBlock(level, by, 15, 44, 7, 1, "S", SurfaceKind.Slick, tag: "L1");
-        AddBlock(level, by, 3, 47, 5, 1, "S", respawn: false, tag: "I_TOP_L");
-        AddItem(level, by, 5.5f, 45.5f, ItemEffectType.Recovery, randomPool: true, tag: "M1_I4");
-        AddBlock(level, by, 6, 39, 6, 1, "S", tag: "S4");
+        // Challenge 1 (40..60): PDF Page 5 "Khe đá và gờ hãm" (C barrier + L(5) + H(2) brake lip + F -> K)
+        AppendDraftMountain1Chunk(level, by, 40f);
 
-        // Challenge 2 (20..40): R2, C2, F2, W2, L2
-        AddBlock(level, by, 17, 34, 7, 1, "R", tag: "R2");
-        AddBlock(level, by, 31, 27, 7, 1, "C", respawn: false, tag: "C2");
-        AddBlock(level, by, 27, 29, 7, 1, "F", tag: "F2");
-        AddBlock(level, by, 7, 26, 7, 1, "S", SurfaceKind.Slick, tag: "L2");
-        AddItem(level, by, 10.5f, 24.5f, ItemEffectType.KineticNullifier, randomPool: true, tag: "M1_I5");
-        AddBlock(level, by, 2, 14, 2, 10, "W", respawn: false, tag: "W2");
-        AddBlock(level, by, 16, 19, 7, 1, "S", tag: "S5");
+        // Challenge 2 (20..40): clean seam from C1_X (15..23, y=42) -> S5_L / S5_R_ENTRY with open headroom above C1_X
+        AddBlock(level, by, 5, 36, 5, 1, "S", tag: "S5_L");
+        AddBlock(level, by, 26, 36, 5, 1, "S", tag: "S5_R_ENTRY");
+        AddBlock(level, by, 15, 31, 6.5f, 1, "R", tag: "R2");
+        AddBlock(level, by, 27, 32, 6.5f, 1, "F", tag: "F2");
+        AddBlock(level, by, 6, 26, 5, 1, "S", SurfaceKind.Slick, tag: "L2");
+        AddItem(level, by, 8.5f, 24.5f, ItemEffectType.KineticNullifier, randomPool: true, tag: "M1_I6");
+        AddBlock(level, by, 19, 26, 4.5f, 1, "S", tag: "S5_MID");
+        AddBlock(level, by, 28, 24, 6, 1, "C", respawn: false, tag: "C3");
+        AddBlock(level, by, 31, 28, 4, 1, "S", tag: "S5_R");
+        AddItem(level, by, 33f, 26.5f, ItemEffectType.Recovery, randomPool: true, tag: "M1_I7");
+        AddBlock(level, by, 2, 14, 2, 11, "W", respawn: false, tag: "W2");
+        AddBlock(level, by, 15, 20, 5, 1, "S", SurfaceKind.Slick, tag: "L3");
+        AddBlock(level, by, 28, 20, 4.5f, 1, "S", tag: "S6_DEC_R");
+        AddItem(level, by, 30.25f, 18.5f, ItemEffectType.DirectionLock, randomPool: true, tag: "M1_I8");
 
         // Exit (0..20): unified off-center LEFT top step (centerX=168, w=112, y=-1208) launching onto Temple Portal
-        AddBlock(level, by, 26, 14, 6, 1, "S", tag: "S6");
-        AddBlock(level, by, 17, 9.5f, 7, 1, "S", tag: "S7");
+        AddBlock(level, by, 5, 15, 4.5f, 1, "S", tag: "S6_L");
+        AddBlock(level, by, 24, 14, 5, 1, "S", tag: "S6_R");
+        AddBlock(level, by, 16, 10, 5, 1, "S", SurfaceKind.Slick, tag: "L4");
+        AddItem(level, by, 18.5f, 8.5f, ItemEffectType.Recovery, randomPool: true, tag: "M1_I9");
+        AddBlock(level, by, 29, 9.5f, 4.5f, 1, "S", tag: "S7_ALT_R");
         AddPxBlock(level, sectorBottomPx, 168f, -1208f, 112f, 16f, "S", tag: "EXIT");
     }
 

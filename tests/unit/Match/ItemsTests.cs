@@ -217,4 +217,85 @@ public class ItemsTests
         Assert.Equal(3, m.Players[0].Lives.Current);
         Assert.Single(m.Items.ActiveItems, i => i.Type == ItemEffectType.Recovery);
     }
+
+    [Fact]
+    public void OffscreenBelowCamera_UncollectedLockAndRecovery_DoNotStarveUpperSectors()
+    {
+        var level = TestLevels.FlatFloor(heightTiles: 60);
+        level.Platforms.Add(new PlatformData { X = 1, Y = 30, W = 38, H = 1, Kind = "S" });
+        // Lower-sector anchors at y=55*16=880 (inside initial cam 600..960), upper-sector anchors at y=26*16=416
+        level.ItemAnchors.Add(new ItemAnchorData { X = 12, Y = 55, Effect = ItemEffectType.DirectionLock });
+        level.ItemAnchors.Add(new ItemAnchorData { X = 22, Y = 55, Effect = ItemEffectType.Recovery });
+        level.ItemAnchors.Add(new ItemAnchorData { X = 12, Y = 26, Effect = ItemEffectType.DirectionLock });
+        level.ItemAnchors.Add(new ItemAnchorData { X = 22, Y = 26, Effect = ItemEffectType.Recovery });
+
+        var t = Tuning.GddPreset() with { DirectionLockCooldown = 0.01f, RecoveryCooldown = 0.01f };
+        var roster = new[] { new PlayerSlot("P1", false), new PlayerSlot("P2", false) };
+        var m = new Core.Match(level, t, MatchMode.Versus, roster, 360f, seed: 3);
+        var inputs = new[] { InputFrame.None, InputFrame.None };
+
+        m.Tick(inputs, Dt);
+        Assert.Contains(m.Items.ActiveItems, i => i.Type == ItemEffectType.DirectionLock && i.Y == 55 * 16f);
+        Assert.Contains(m.Items.ActiveItems, i => i.Type == ItemEffectType.Recovery && i.Y == 55 * 16f);
+
+        // Climb to y=30*16=480 so camera rises past the lower anchors (cam.Bottom + 16 < 880)
+        for (int s = 0; s < 180; s++)
+        {
+            m.Players[0].Body.Position = new Vector2(240f, 30 * 16f);
+            m.Players[1].Body.Position = new Vector2(360f, 30 * 16f);
+            m.Tick(inputs, Dt);
+            if (m.Camera.Bottom < 850f
+                && m.Items.ActiveItems.Any(i => i.Type == ItemEffectType.DirectionLock && i.Y == 26 * 16f)
+                && m.Items.ActiveItems.Any(i => i.Type == ItemEffectType.Recovery && i.Y == 26 * 16f))
+                break;
+        }
+
+        // Old uncollected items remain intact (no despawn) AND upper items spawned cleanly without starvation
+        Assert.Contains(m.Items.ActiveItems, i => i.Type == ItemEffectType.DirectionLock && i.Y == 55 * 16f);
+        Assert.Contains(m.Items.ActiveItems, i => i.Type == ItemEffectType.Recovery && i.Y == 55 * 16f);
+        Assert.Contains(m.Items.ActiveItems, i => i.Type == ItemEffectType.DirectionLock && i.Y == 26 * 16f);
+        Assert.Contains(m.Items.ActiveItems, i => i.Type == ItemEffectType.Recovery && i.Y == 26 * 16f);
+    }
+
+    [Fact]
+    public void Pickup_DoesNotImmediatelyRespawnAnotherItemAtSameAnchor()
+    {
+        var level = ArenaWithAnchors(
+            new ItemAnchorData { X = 12, Y = 24, Effect = ItemEffectType.KineticNullifier, RandomPool = true },
+            new ItemAnchorData { X = 24, Y = 24, Effect = ItemEffectType.Recovery, RandomPool = true });
+
+        var t = Tuning.GddPreset(); // NullifierCd=6s, LockCd=10s, RecoveryCd=12s
+        var roster = new[] { new PlayerSlot("P1", false), new PlayerSlot("P2", false), new PlayerSlot("P3", false) };
+        var m = new Core.Match(level, t, MatchMode.Versus, roster, 360f, seed: 42);
+        m.Players[0].Lives.LoseOne(); // Allow Recovery pickup too
+        var inputs = new[] { InputFrame.None, InputFrame.None, InputFrame.None };
+
+        m.Tick(inputs, Dt);
+        var first = Assert.Single(m.Items.ActiveItems, i => i.AnchorIndex == 0);
+        Assert.Contains(m.Items.ActiveItems, i => i.AnchorIndex == 1);
+
+        // Move P1 to pick up the item at anchor 0
+        m.Players[0].Body.Respawn(new Vector2(first.X, first.Y + t.ColliderHeight * 0.5f));
+        m.Tick(inputs, Dt);
+
+        // Another competing item type (e.g. Lock or Recovery) must NOT spawn immediately at anchor 0
+        Assert.DoesNotContain(m.Items.ActiveItems, i => i.AnchorIndex == 0);
+
+        // Still blocked during the cooldown window (first 3 seconds = 180 ticks)
+        for (int i = 0; i < 180; i++) m.Tick(inputs, Dt);
+        Assert.DoesNotContain(m.Items.ActiveItems, i => i.AnchorIndex == 0);
+
+        // Wait past max item cooldown (13s = 780 more ticks -> total 16s) with P1 no longer holding Nullifier/Recovery blocker
+        m.Players[0].Body.Respawn(new Vector2(5 * 16f, 26 * 16f));
+        m.Players[0].NullifierLeft = 0f;
+        m.Players[1].DirectionLockLeft = 0f;
+        m.Players[1].LockedDirection = 0;
+        m.Players[1].Body.LockedDirection = 0;
+        m.Players[2].DirectionLockLeft = 0f;
+        m.Players[2].LockedDirection = 0;
+        m.Players[2].Body.LockedDirection = 0;
+        for (int i = 0; i < 780; i++) m.Tick(inputs, Dt);
+
+        Assert.Contains(m.Items.ActiveItems, i => i.AnchorIndex == 0);
+    }
 }

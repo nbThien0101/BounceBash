@@ -22,6 +22,7 @@ public partial class Main : Node
     private int _seed = 2026;
 
     private string _argMode = "";
+    private string _argChunk = "Forest0";
     private int _argBots = -1;
     private string _argIp = "127.0.0.1";
     private int _argAutostart;
@@ -48,11 +49,23 @@ public partial class Main : Node
         if (DebugCapture.Requested) AddChild(new DebugCapture { Name = "DebugCapture" });
 
         ParseArgs();
+        if (string.IsNullOrEmpty(_argMode))
+        {
+            float dt = (float)(1.0 / Engine.PhysicsTicksPerSecond);
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                var lvlA = ModuleCatalog.BuildTower(MapCombination.CombinationA, 2026, out _);
+                MatchRunner.GetOrBuildNav(lvlA, _t, dt);
+                var lvlB = ModuleCatalog.BuildTower(MapCombination.CombinationB, 2026, out _);
+                MatchRunner.GetOrBuildNav(lvlB, _t, dt);
+            });
+        }
         switch (_argMode)
         {
             case "solo": StartOffline(MatchMode.Solo, 0); break;
             case "pve": StartOffline(MatchMode.Versus, _argBots < 0 ? 1 : _argBots); break;
             case "qa_temple": StartTempleQa(); break;
+            case "greybox": StartGreybox(_argChunk, _argBots < 0 ? 0 : _argBots); break;
             case "host":
                 DoHost();
                 for (int i = 0; i < Math.Max(0, _argBots); i++) _net.AddBot();
@@ -69,6 +82,7 @@ public partial class Main : Node
         {
             string v = a.Contains('=') ? a[(a.IndexOf('=') + 1)..] : "";
             if (a.StartsWith("--mode=")) _argMode = v;
+            else if (a.StartsWith("--chunk=")) _argChunk = v;
             else if (a.StartsWith("--bots=")) _argBots = int.Parse(v);
             else if (a.StartsWith("--ip=")) _argIp = v;
             else if (a.StartsWith("--autostart=")) _argAutostart = int.Parse(v);
@@ -157,6 +171,24 @@ public partial class Main : Node
         StartRunner(setup);
     }
 
+    private void StartGreybox(string chunkId, int bots)
+    {
+        var level = ModuleCatalog.BuildGreyboxChunk(chunkId);
+        int clampedBots = Math.Clamp(bots, 0, 3);
+        var mode = clampedBots > 0 ? MatchMode.Versus : MatchMode.Solo;
+        var roster = new PlayerSlot[1 + clampedBots];
+        roster[0] = new PlayerSlot("P1", false, _settings.LocalGender);
+        for (int i = 1; i < roster.Length; i++)
+        {
+            var g = i % 2 == 1 ? CharacterGender.Female : CharacterGender.Male;
+            roster[i] = new PlayerSlot($"P{i + 1}", true, g);
+        }
+        var setup = new MatchSetup(mode, roster, new long[roster.Length], 0, NetRole.Offline, _argAutopilot, _seed++, MapCombination.CombinationA, GreyboxChunkId: chunkId);
+        _lastOffline = setup;
+        StartRunner(setup, level);
+        DisplayServer.WindowSetTitle($"Bounce Bash — GREYBOX ({chunkId})");
+    }
+
     private void OnNetMatchStarted(long[] slots, CharacterGender[] genders, MapCombination combo, int seed)
     {
         var roster = slots.Select((id, i) => new PlayerSlot(
@@ -168,17 +200,31 @@ public partial class Main : Node
         StartRunner(new MatchSetup(MatchMode.Versus, roster, slots, local, role, _argAutopilot, seed, combo));
     }
 
-    private void StartRunner(MatchSetup setup)
+    private void StartRunner(MatchSetup setup, LevelData? overrideLevel = null)
     {
-        var level = ModuleCatalog.BuildTower(setup.Combination, setup.Seed, out var resolvedCombo);
-        var resolvedSetup = setup with { Combination = resolvedCombo };
+        LevelData level;
+        MatchSetup resolvedSetup;
+        if (overrideLevel is not null)
+        {
+            level = overrideLevel;
+            resolvedSetup = setup;
+        }
+        else
+        {
+            level = ModuleCatalog.BuildTower(setup.Combination, setup.Seed, out var resolvedCombo);
+            resolvedSetup = setup with { Combination = resolvedCombo };
+        }
 
         var runner = new MatchRunner();
         runner.Setup(resolvedSetup, level, _t, setup.Role == NetRole.Offline ? null : _net, _audio, _settings);
         runner.RestartRequested += () =>
         {
             if (setup.Role == NetRole.Host) _net.StartMatch(_seed++);
-            else if (setup.Role == NetRole.Offline && _lastOffline is not null) StartRunner(_lastOffline with { Seed = _seed++ });
+            else if (setup.Role == NetRole.Offline && _lastOffline is not null)
+            {
+                var nextLevel = _lastOffline.GreyboxChunkId is { Length: > 0 } gid ? ModuleCatalog.BuildGreyboxChunk(gid) : null;
+                StartRunner(_lastOffline with { Seed = _seed++ }, nextLevel);
+            }
         };
         runner.ExitRequested += () => { _net.Leave(); ShowMenu(""); };
         Swap(runner);

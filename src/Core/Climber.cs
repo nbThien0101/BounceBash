@@ -216,6 +216,8 @@ public sealed class Climber
                 {
                     p.Y = b.Top;
                     v.Y = 0f;
+                    if (!wasGrounded && b.Surface == SurfaceKind.Normal)
+                        v.X = 0f;
                     Grounded = true;
                     GroundBlock = hit;
                     Surface = b.Surface;

@@ -110,9 +110,14 @@ public static partial class LevelBuilder
                     DrawSectorBackground(s, y0, h);
                     DrawSeamlessBiomeTransitions(s, y0, h);
                 }
-                foreach (var s in _level.Sectors)
-                    DrawEntryGatewayAndCampProps(s, s.TopTileY * ts, s.HeightTiles * ts);
+                if (!_level.Id.StartsWith("greybox_", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var s in _level.Sectors)
+                        DrawEntryGatewayAndCampProps(s, s.TopTileY * ts, s.HeightTiles * ts);
+                }
             }
+
+            DrawDesignIntentBackdropCues(ts);
 
             // Subtle 640x320 chunk boundary guidelines
             for (float y = 320f; y < _level.HeightPx; y += 320f)
@@ -125,7 +130,8 @@ public static partial class LevelBuilder
                 var rect = new Rect2(p.X * ts, p.Y * ts, p.W * ts, p.H * ts);
                 bool isWallOrCeil = p.Kind.Equals("W", StringComparison.OrdinalIgnoreCase)
                                  || p.Kind.Equals("C", StringComparison.OrdinalIgnoreCase);
-                DrawPlatformDecorProps(rect, isWallOrCeil, p.Surface, p.Tag, ThemeAtTileY(p.Y));
+                bool isRest = p.Kind.Equals("R", StringComparison.OrdinalIgnoreCase) && p.Tag != "E" && p.Tag != "G";
+                DrawPlatformDecorProps(rect, isWallOrCeil, isRest, p.Surface, p.Tag, ThemeAtTileY(p.Y));
             }
 
             // 2. Authentic CC0 OPP 3-slice platforms & walls
@@ -296,7 +302,45 @@ public static partial class LevelBuilder
             DrawString(ThemeDB.FallbackFont, new Vector2(plaque.Position.X, plaque.Position.Y + 11f), title, HorizontalAlignment.Center, plaque.Size.X, 8, borderCol);
         }
 
-        private void DrawPlatformDecorProps(Rect2 rect, bool isWallOrCeil, SurfaceKind surface, string? tag, SectorTheme theme)
+        private void DrawDesignIntentBackdropCues(float ts)
+        {
+            PlatformData? c1e = null, c1s = null, c1r = null, b1Item = null, c1a = null;
+            foreach (var p in _level.Platforms)
+            {
+                if (p.Tag == "C1_E") c1e = p;
+                else if (p.Tag == "C1_S") c1s = p;
+                else if (p.Tag == "C1_R") c1r = p;
+                else if (p.Tag == "B1_ITEM") b1Item = p;
+                else if (p.Tag == "C1_A") c1a = p;
+            }
+
+            // Forest0: dark slanted canopy trunk behind E -> S -> R + warm sunlit opening behind right item branch I
+            if (c1e is not null && c1s is not null && c1r is not null && b1Item is not null)
+            {
+                var pE = new Vector2((c1e.X + 2.5f) * ts, c1e.Y * ts);
+                var pS = new Vector2((c1s.X + c1s.W * 0.65f) * ts, c1s.Y * ts);
+                var pR = new Vector2((c1r.X + c1r.W * 0.45f) * ts, c1r.Y * ts);
+                DrawLine(pE, pS, new Color(0.08f, 0.14f, 0.10f, 0.55f), 20f);
+                DrawLine(pS, pR, new Color(0.08f, 0.14f, 0.10f, 0.50f), 16f);
+
+                var iCenter = new Vector2((b1Item.X + b1Item.W * 0.5f) * ts, (b1Item.Y - 1.5f) * ts);
+                DrawCircle(iCenter, 44f, new Color(0.82f, 0.94f, 0.52f, 0.10f));
+                DrawCircle(iCenter, 24f, new Color(0.95f, 0.96f, 0.62f, 0.14f));
+            }
+
+            // Mountain0: subtle bright carved-stone reflection streak on left wall W between C1_A and C1_R
+            if (c1a is not null && c1r is not null && ThemeAtTileY(c1a.Y) == SectorTheme.Mountain)
+            {
+                float topY = c1r.Y * ts + 6f;
+                float botY = c1a.Y * ts - 8f;
+                if (botY > topY + 12f)
+                {
+                    DrawRect(new Rect2(29f, topY, 3f, botY - topY), new Color(0.72f, 0.90f, 1.0f, 0.52f), true);
+                }
+            }
+        }
+
+        private void DrawPlatformDecorProps(Rect2 rect, bool isWallOrCeil, bool isRest, SurfaceKind surface, string? tag, SectorTheme theme)
         {
             if (isWallOrCeil)
             {
@@ -305,7 +349,6 @@ public static partial class LevelBuilder
                 return;
             }
 
-            bool isRest = tag is "R" or "R1" or "R2" or "R3";
             if (theme == SectorTheme.Forest)
             {
                 if (isRest && _tex.JungleBridge is not null)
@@ -317,8 +360,16 @@ public static partial class LevelBuilder
             {
                 if (surface == SurfaceKind.Slick && _tex.CaveCrystals is not null)
                 {
-                    DrawTextureRectRegion(_tex.CaveCrystals, new Rect2(rect.Position.X + 4f, rect.Position.Y - 18f, 22f, 20f), new Rect2(0f, 0f, 82f, 64f), new Color(0.90f, 0.98f, 1.0f, 0.82f));
-                    DrawTextureRectRegion(_tex.CaveCrystals, new Rect2(rect.End.X - 24f, rect.Position.Y - 16f, 20f, 18f), new Rect2(106f, 0f, 64f, 64f), new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                    if (rect.Size.X < 76f)
+                    {
+                        DrawTextureRectRegion(_tex.CaveCrystals, new Rect2(rect.Position.X + 2f, rect.Position.Y - 12f, 14f, 14f), new Rect2(0f, 0f, 82f, 64f), new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                        DrawTextureRectRegion(_tex.CaveCrystals, new Rect2(rect.End.X - 16f, rect.Position.Y - 12f, 14f, 14f), new Rect2(106f, 0f, 64f, 64f), new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                    }
+                    else
+                    {
+                        DrawTextureRectRegion(_tex.CaveCrystals, new Rect2(rect.Position.X + 4f, rect.Position.Y - 18f, 22f, 20f), new Rect2(0f, 0f, 82f, 64f), new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                        DrawTextureRectRegion(_tex.CaveCrystals, new Rect2(rect.End.X - 24f, rect.Position.Y - 16f, 20f, 18f), new Rect2(106f, 0f, 64f, 64f), new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                    }
                 }
                 else if (isRest && _tex.JungleProps is not null)
                 {
@@ -379,6 +430,15 @@ public static partial class LevelBuilder
             {
                 DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("e0fbfc"), 2.0f);
             }
+            else if (tag == "C1_H")
+            {
+                DrawLine(rect.Position, new Vector2(rect.Position.X, rect.End.Y), new Color("ffd166"), 2.2f);
+                DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("e9c46a"), 1.6f);
+            }
+            else if (tag == "P1_AMBUSH")
+            {
+                DrawRect(new Rect2(rect.End.X - 6f, rect.Position.Y - 2f, 6f, 3f), new Color("ff9f1c"), true);
+            }
             else if (tag == "G")
             {
                 DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("ffd166"), 2.4f);
@@ -432,7 +492,7 @@ public static partial class LevelBuilder
                 SectorTheme.Mountain => new Color(0.42f, 0.65f, 1.0f, 0.72f),
                 _ => new Color(0.98f, 0.76f, 0.35f, 0.78f),
             };
-            if (tag is "ROOF_CAP" or "C" or "W" or "W1" or "W2" or "W_L" or "W_R" or "W_MID" or "W_MID2" or "W_MID3_L" or "W_MID3_R")
+            if (!string.IsNullOrEmpty(tag))
                 DrawRect(rect, edgeCol, false, 1.4f);
         }
 
