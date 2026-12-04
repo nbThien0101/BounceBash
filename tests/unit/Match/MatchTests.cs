@@ -54,18 +54,24 @@ public class MatchTests
     }
 
     [Fact]
-    public void LeaderMissedJump_CameraStaysAtLeaderGround()
+    public void LeaderRises_CameraFollowsHighestLivingPlayerAndNeverLowers()
     {
+        // GDD v1.0.1 §1.2.4: shared camera tracks highest living player and only ever rises.
         var m = Versus(2);
         Run(m, 5);
-        float top = m.Camera.Top;
+        float startTop = m.Camera.Top;
 
-        // Leader in mid-air high above the floor, but its last ground is still the floor.
-        m.Players[0].Body.Position = new Vector2(30 * 16f, TestLevels.FloorY - 150f);
+        m.Players[0].Body.Position = new Vector2(30 * 16f, 200f);
         m.Players[0].Body.Velocity = Vector2.Zero;
         m.Tick(new InputFrame[2], Dt);
+        float raisedTop = m.Camera.Top;
 
-        Assert.Equal(top, m.Camera.Top);
+        Assert.True(raisedTop < startTop);
+
+        m.Players[0].Body.Position = new Vector2(30 * 16f, TestLevels.FloorY);
+        m.Tick(new InputFrame[2], Dt);
+
+        Assert.Equal(raisedTop, m.Camera.Top);
     }
 
     [Fact]

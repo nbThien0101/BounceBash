@@ -1,37 +1,34 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BounceBash.Core;
 using Godot;
 
 namespace BounceBash.Game;
 
-/// <summary>Who runs the simulation on this machine.</summary>
 public enum NetRole
 {
-    /// <summary>Solo / PvE: local simulation, no network.</summary>
     Offline,
-    /// <summary>LAN host: simulates and broadcasts snapshots.</summary>
     Host,
-    /// <summary>LAN client: sends keys, draws host snapshots.</summary>
     Client,
 }
 
-/// <summary>Everything a match needs to start.</summary>
-/// <param name="Mode">Solo or Versus.</param>
-/// <param name="Roster">Players in order.</param>
-/// <param name="PeerIds">Per slot: network peer id (1 = host), 0 = bot.</param>
-/// <param name="LocalIndex">Slot controlled by this machine's keyboard.</param>
-/// <param name="Role">Network role.</param>
-/// <param name="LocalAutopilot">Debug: drive the local slot automatically (screenshots, smoke runs).</param>
-/// <param name="Seed">Seed for bot randomness.</param>
 public sealed record MatchSetup(
-    MatchMode Mode, PlayerSlot[] Roster, long[] PeerIds, int LocalIndex, NetRole Role, bool LocalAutopilot, int Seed);
+    MatchMode Mode,
+    PlayerSlot[] Roster,
+    long[] PeerIds,
+    int LocalIndex,
+    NetRole Role,
+    bool LocalAutopilot,
+    int Seed,
+    MapCombination Combination = MapCombination.CombinationA,
+    bool StartInTempleQa = false);
 
 /// <summary>
-/// Runs one match scene: level visuals, player views, camera and HUD, and — on
-/// the host or offline — the <see cref="Match"/> simulation plus bot brains.
-/// Clients never simulate; they draw what the host sends.
-/// Camera rule (team note 03/12/2026): follows the leader, rises only.
+/// Runs one match scene: renders <see cref="LevelBuilder"/> visuals, feeds keyboard/bot inputs to
+/// canonical <see cref="Core.Match"/> (host/offline), broadcasts snapshots + reliable <see cref="CoreEvent"/>s
+/// over <see cref="NetSession"/>, and drives <see cref="AudioManager"/> &amp; <see cref="Hud"/>.
+/// Clients never simulate gameplay.
 /// </summary>
 public partial class MatchRunner : Node2D
 {
@@ -39,10 +36,13 @@ public partial class MatchRunner : Node2D
     private LevelData _level = null!;
     private Tuning _t = null!;
     private NetSession? _net;
+    private AudioManager _audio = null!;
+    private GameSettings _settings = null!;
 
     private Core.Match? _match;
     private BotBrain?[] _brains = Array.Empty<BotBrain?>();
     private InputFrame[] _inputs = Array.Empty<InputFrame>();
+    private LevelBuilder.LevelVisuals _visuals = null!;
     private PlayerView[] _views = Array.Empty<PlayerView>();
     private Camera2D _camera = null!;
     private Hud _hud = null!;
@@ -50,93 +50,125 @@ public partial class MatchRunner : Node2D
     private bool _resultShown;
     private int _scriptTick;
     private float _viewHeight;
+    private float _chargePulseTimer;
 
-    /// <summary>Restart pressed after the match ended (offline / host).</summary>
     public event Action? RestartRequested;
-
-    /// <summary>Esc pressed: leave to the menu.</summary>
     public event Action? ExitRequested;
 
-    /// <summary>Configure before adding to the tree.</summary>
-    public void Setup(MatchSetup setup, LevelData level, Tuning tuning, NetSession? net)
+    public void Setup(
+        MatchSetup setup,
+        LevelData level,
+        Tuning tuning,
+        NetSession? net,
+        AudioManager audio,
+        GameSettings settings)
     {
         _setup = setup;
         _level = level;
         _t = tuning;
         _net = net;
+        _audio = audio;
+        _settings = settings;
     }
 
-    /// <inheritdoc />
     public override void _Ready()
     {
+        InputSetup.ResetOrderTracking();
         _viewHeight = (int)ProjectSettings.GetSetting("display/window/size/viewport_height");
         bool versus = _setup.Mode == MatchMode.Versus;
-        LevelBuilder.Build(this, _level, versus);
+        _visuals = LevelBuilder.Build(this, _level, versus);
 
         int n = _setup.Roster.Length;
         _views = new PlayerView[n];
         for (int i = 0; i < n; i++)
         {
             var view = new PlayerView { ZIndex = 5 };
-            view.Setup(_t, i, _setup.Roster[i].IsBot ? "BOT" : _setup.Roster[i].Name);
+            string badge = _setup.Roster[i].IsBot ? $"BOT{i + 1}" : _setup.Roster[i].Name;
+            view.Setup(_t, i, badge, _setup.Roster[i].Gender, _settings.ShowTrajectoryPreview);
             _views[i] = view;
             AddChild(view);
         }
 
         _camera = new Camera2D { Position = new Vector2(_level.WidthPx / 2f, _level.HeightPx - _viewHeight / 2f) };
+        _camera.AddChild(new DangerBottomStrip(640f, _viewHeight));
         AddChild(_camera);
         _camera.MakeCurrent();
 
-        string hint = _setup.Role == NetRole.Client
-            ? "A/D đi • giữ Space tích lực • thả khi giữ A/D để nhảy • S hủy • Esc rời phòng"
-            : "A/D đi • giữ Space tích lực • thả khi giữ A/D để nhảy • S hủy • R chơi lại • Esc menu";
         _hud = new Hud();
-        _hud.Setup(_setup.Roster, _setup.LocalIndex, _t, versus, hint);
+        _hud.Setup(_setup.Roster, _setup.LocalIndex, _t, versus, _setup.Combination, _settings.Brightness, _setup.Role != NetRole.Client);
+        _hud.RetryRequested += () => RestartRequested?.Invoke();
+        _hud.MenuRequested += () => ExitRequested?.Invoke();
         AddChild(_hud);
+
+        _audio.SetMusicForSector(0, false, true);
 
         if (_setup.Role == NetRole.Client)
         {
             _net!.SnapshotReceived += OnSnapshot;
-            _hud.SetStatus("Đã vào trận — chờ dữ liệu từ host…");
+            _net!.EventsReceived += OnEventsReceived;
+            _hud.PushToast("Đã vào trận — đang đồng bộ từ Chủ phòng...", new Color("8ecae6"));
             return;
         }
 
-        _match = new Core.Match(_level, _t, _setup.Mode, _setup.Roster, _viewHeight);
+        float dt = (float)(1.0 / Engine.PhysicsTicksPerSecond);
+        var navTerrain = Terrain.FromLevel(_level);
+        var graph = NavGraph.Build(navTerrain, _t, dt);
+        float ts = _level.TileSize;
+        var goalRect = (_level.Goal.X * ts, _level.Goal.Y * ts, (_level.Goal.X + _level.Goal.W) * ts, (_level.Goal.Y + _level.Goal.H) * ts);
+        var reachable = graph.ReachableTo(b => graph.IsGoalBlock(b, goalRect));
+        Func<int, bool>? canClimb = reachable.Count > 0 ? reachable.Contains : null;
+
+        _match = new Core.Match(_level, _t, _setup.Mode, _setup.Roster, _viewHeight, _setup.Seed, canClimb);
         _inputs = new InputFrame[n];
         _brains = new BotBrain?[n];
         bool needBrains = _setup.Roster.Any(s => s.IsBot) || _setup.LocalAutopilot;
         if (needBrains)
         {
-            var graph = NavGraph.Build(_match.Terrain, _t, (float)(1.0 / Engine.PhysicsTicksPerSecond));
             for (int i = 0; i < n; i++)
                 if (_setup.Roster[i].IsBot || (_setup.LocalAutopilot && i == _setup.LocalIndex))
                     _brains[i] = new BotBrain(graph, _match, i, new Random(_setup.Seed * 31 + i));
         }
-        _match.FellOff += (i, out_) => _hud.SetStatus(out_ ? $"{_setup.Roster[i].Name} bị loại!" : $"{_setup.Roster[i].Name} rơi khỏi khung hình (-1 mạng)");
-        _match.Respawned += (i, c) => _hud.SetStatus($"{_setup.Roster[i].Name} hồi sinh: {(c == RespawnCase.SelfFall ? "tự rơi" : "bị bỏ lại")}");
+
+        if (_setup.StartInTempleQa)
+            WarpToTempleSummit();
+
         if (_net is not null) _net.PeerLeft += OnPeerLeft;
-        Render(_match.Capture());
+        var initial = _match.Capture();
+        Render(initial, 0f);
+        if (_setup.Role == NetRole.Host) _net!.SendSnapshot(initial.Serialize());
     }
 
-    /// <inheritdoc />
     public override void _ExitTree()
     {
+        _audio?.StopChargeCue();
         if (_net is null) return;
         _net.SnapshotReceived -= OnSnapshot;
+        _net.EventsReceived -= OnEventsReceived;
         _net.PeerLeft -= OnPeerLeft;
     }
 
-    /// <inheritdoc />
+    public override void _Input(InputEvent @event)
+    {
+        InputSetup.ObserveEvent(@event);
+    }
+
     public override void _PhysicsProcess(double delta)
     {
         if (Input.IsActionJustPressed("ui_cancel")) { ExitRequested?.Invoke(); return; }
         float dt = (float)delta;
 
+        if (_setup.Role != NetRole.Client && Input.IsActionJustPressed(InputSetup.QaTempleJump) && _match is { IsOver: false })
+            WarpToTempleSummit();
+
         if (_setup.Role == NetRole.Client)
         {
             var keys = _setup.LocalAutopilot ? ScriptedClimb() : InputSetup.ReadLocal();
             _net!.SendInput(keys.Pack());
-            if (_latest is not null) Render(_latest);
+            if (_latest is not null)
+            {
+                if (_latest.Outcome == OutcomeKind.None) PumpLocalChargeAudio(_latest, dt);
+                Render(_latest, dt);
+            }
             return;
         }
 
@@ -153,21 +185,106 @@ public partial class MatchRunner : Node2D
             else if (i == _setup.LocalIndex) _inputs[i] = InputSetup.ReadLocal();
             else _inputs[i] = InputFrame.Unpack(_net?.InputOf(_setup.PeerIds[i]) ?? 0);
         }
+
         match.Tick(_inputs, dt);
 
+        if (match.EventsThisTick.Count > 0)
+        {
+            var arr = match.EventsThisTick.ToArray();
+            OnEventsReceived(arr);
+            if (_setup.Role == NetRole.Host) _net!.SendEvents(MatchSnapshot.SerializeEvents(arr));
+        }
+
         var snap = match.Capture();
+        PumpLocalChargeAudio(snap, dt);
         if (_setup.Role == NetRole.Host) _net!.SendSnapshot(snap.Serialize());
-        Render(snap);
+        Render(snap, dt);
+    }
+
+    private void PumpLocalChargeAudio(MatchSnapshot s, float dt)
+    {
+        bool anyCharging = false;
+        if (_setup.LocalIndex >= 0 && _setup.LocalIndex < s.Players.Length)
+        {
+            var lp = s.Players[_setup.LocalIndex];
+            if (lp.ChargeQ > 0f && lp.Status == PlayerStatus.Active)
+            {
+                anyCharging = true;
+                _chargePulseTimer += dt;
+                if (_chargePulseTimer >= 0.26f)
+                {
+                    _chargePulseTimer = 0f;
+                    _audio.PlayChargePulse(lp.ChargeQ, lp.ChargeRising, false);
+                }
+            }
+        }
+        if (!anyCharging) _chargePulseTimer = 0f;
+    }
+
+    private void WarpToTempleSummit()
+    {
+        if (_match is null) return;
+        float[] xs = { 280f, 360f, 120f, 520f };
+        for (int i = 0; i < _match.Players.Count; i++)
+        {
+            var p = _match.Players[i];
+            if (p.Status != PlayerStatus.Active) continue;
+            p.Body.Respawn(new System.Numerics.Vector2(xs[i % xs.Length], i < 2 ? 400f : 304f));
+            p.Body.Velocity = System.Numerics.Vector2.Zero;
+        }
+        _match.Camera.Tick(1f / 60f, 200f);
+        _hud.PushToast("QA ĐỀN0: Di chuyển tới đỉnh tranh GoalZone (Roof Cap)", new Color("ffd166"));
     }
 
     private void OnSnapshot(byte[] data)
     {
-        try
+        try { _latest = MatchSnapshot.Deserialize(data); }
+        catch (Exception e) when (e is System.IO.EndOfStreamException or System.IO.InvalidDataException) { }
+    }
+
+    private void OnEventsReceived(CoreEvent[] events)
+    {
+        foreach (var ev in events)
         {
-            if (_latest is null) _hud.SetStatus("");
-            _latest = MatchSnapshot.Deserialize(data);
+            _audio.HandleCoreEvent(in ev, _setup.Roster);
+            string? toast = FormatToast(ev, out Color color);
+            if (!string.IsNullOrEmpty(toast)) _hud.PushToast(toast, color);
         }
-        catch (Exception e) when (e is System.IO.EndOfStreamException or System.IO.InvalidDataException) { /* drop bad packet */ }
+    }
+
+    private string? FormatToast(in CoreEvent ev, out Color color)
+    {
+        color = Colors.White;
+        string NameOf(int idx) => idx >= 0 && idx < _setup.Roster.Length ? _setup.Roster[idx].Name : "?";
+        switch (ev.Kind)
+        {
+            case CoreEventKind.FellOff:
+                color = ev.Value != 0 ? new Color("e63946") : new Color("ffd166");
+                return ev.Value != 0 ? $"{NameOf(ev.PlayerIndex)} kiệt sức — Bị loại!" : $"{NameOf(ev.PlayerIndex)} rơi mất 1 lượt [Ghost 1s]";
+            case CoreEventKind.Respawned:
+                color = new Color("8ecae6");
+                return $"{NameOf(ev.PlayerIndex)} hồi sinh ({((RespawnCase)ev.Value == RespawnCase.SelfFall ? "tự rơi" : "bị bỏ lại")})";
+            case CoreEventKind.ItemCollected:
+                if ((ItemEffectType)ev.Value == ItemEffectType.Recovery)
+                {
+                    color = new Color("80ed99");
+                    return $"{NameOf(ev.PlayerIndex)} nhặt Recovery (+1 lượt)!";
+                }
+                if ((ItemEffectType)ev.Value == ItemEffectType.KineticNullifier)
+                {
+                    color = new Color("5fcde4");
+                    return $"{NameOf(ev.PlayerIndex)} bật Kinetic Nullifier (8s)!";
+                }
+                return null;
+            case CoreEventKind.DirectionLocked:
+                color = new Color("ff595e");
+                return $"{NameOf(ev.PlayerIndex)} khóa nhảy {(ev.Value < 0 ? "TRÁI" : "PHẢI")} của {NameOf(ev.TargetIndex)}!";
+            case CoreEventKind.GoalReset:
+                color = new Color("f4a261");
+                return $"{NameOf(ev.PlayerIndex)} rời Đích — đặt lại 10s!";
+            default:
+                return null;
+        }
     }
 
     private void OnPeerLeft(long peerId)
@@ -175,38 +292,68 @@ public partial class MatchRunner : Node2D
         int i = Array.IndexOf(_setup.PeerIds, peerId);
         if (i < 0 || _match is null) return;
         _match.Eliminate(i);
-        _hud.SetStatus($"{_setup.Roster[i].Name} mất kết nối — bị loại");
+        _hud.PushToast($"{_setup.Roster[i].Name} mất kết nối — Bị loại", new Color("ff6b6b"));
     }
 
-    private void Render(MatchSnapshot s)
+    private void Render(MatchSnapshot s, float dt)
     {
-        for (int i = 0; i < _views.Length && i < s.Players.Length; i++) _views[i].Apply(s.Players[i]);
+        for (int i = 0; i < _views.Length && i < s.Players.Length; i++) _views[i].Apply(s.Players[i], dt);
+        _visuals.Traps.Apply(s.Traps, dt);
+        _visuals.Items.Apply(s.Items, dt);
+        _visuals.Goal.Apply(s, dt);
+
         _camera.Position = new Vector2(_level.WidthPx / 2f, s.CameraTop + _viewHeight / 2f);
-        _hud.Apply(s);
+
+        bool peak = s.Contested || s.Players.Any(p => p.GoalTime > 0f);
+        _audio.SetMusicForSector(s.CurrentSector, peak, s.Outcome == OutcomeKind.None);
+
+        _hud.Apply(s, dt);
         if (s.Outcome == OutcomeKind.None || _resultShown) return;
+
         _resultShown = true;
-        _hud.ShowResult(ResultText(s));
+        BuildResult(s, out string title, out string detail, out Color col);
+        _hud.ShowResult(title, detail, col);
         if (_setup.Role == NetRole.Host) _net!.EndMatch();
     }
 
-    private string ResultText(MatchSnapshot s)
+    private void BuildResult(MatchSnapshot s, out string title, out string detail, out Color col)
     {
-        string tail = _setup.Role == NetRole.Client ? "\n\nChờ host chơi lại • Esc rời phòng" : "\n\nR: chơi lại • Esc: menu";
+        string tail = _setup.Role == NetRole.Client ? "\nChờ Chủ phòng chơi lại · Esc: Rời phòng" : "\nR / Chơi lại · Esc: Về Menu";
         if (_setup.Mode == MatchMode.Solo)
-            return (s.Outcome == OutcomeKind.Win ? "LẤY ĐƯỢC LỌ THUỐC!" : "HẾT MẠNG") + tail;
-        if (s.Outcome == OutcomeKind.Draw) return "HÒA — tất cả bị loại cùng lúc" + tail;
-        string who = _setup.Roster[s.Winner].Name + (s.Winner == _setup.LocalIndex ? " (BẠN)" : "");
-        string why = s.Reason == OutcomeReason.GoalHold ? $"giữ vùng đích {_t.GoalHoldTime:0}s" : "trụ lại cuối cùng";
-        return $"{who} THẮNG!\n{why}" + tail;
+        {
+            bool win = s.Outcome == OutcomeKind.Win;
+            title = win ? "CHIẾN THẮNG!" : "THẤT BẠI";
+            col = win ? new Color("ffd166") : new Color("e63946");
+            detail = (win ? "Bạn đã chạm Lọ Thuốc Trường Sinh tại đỉnh Đền!" : "Bạn đã hết lượt sống.") + tail;
+            return;
+        }
+        if (s.Outcome == OutcomeKind.Draw)
+        {
+            title = "HÒA!";
+            col = new Color("8ecae6");
+            detail = "Tất cả nhà thám hiểm cùng bị loại trong một physics tick." + tail;
+            return;
+        }
+
+        bool isLocalWin = s.Winner == _setup.LocalIndex;
+        title = isLocalWin ? "CHIẾN THẮNG!" : $"{_setup.Roster[s.Winner].Name} THẮNG!";
+        col = isLocalWin ? new Color("ffd166") : PlayerView.Palette[s.Winner % PlayerView.Palette.Length];
+        string why = s.Reason == OutcomeReason.GoalHold
+            ? $"Giữ vững GoalZone đủ {_t.GoalHoldTime:0} giây"
+            : "Người thám hiểm trụ lại cuối cùng";
+        detail = $"{_setup.Roster[s.Winner].Name} giành Lọ Thuốc Trường Sinh!\n{why}.{tail}";
     }
 
-    // Debug client autopilot: alternate full-ish charged jumps left/right (no local simulation on clients).
     private InputFrame ScriptedClimb()
     {
-        int t = _scriptTick++ % 160;
-        bool right = (_scriptTick / 160) % 2 == 0;
-        bool charge = t is >= 20 and < 50;
-        bool release = t == 50;
-        return new InputFrame(!right && (charge || release), right && (charge || release), charge, false);
+        int phase = (_scriptTick++ / 45) % 4;
+        return new InputFrame(phase is 2 or 3, phase is 0 or 1, (_scriptTick % 45) < 35);
+    }
+
+    private partial class DangerBottomStrip : Node2D
+    {
+        private readonly float _w, _h;
+        public DangerBottomStrip(float w, float h) { _w = w; _h = h; ZIndex = 15; }
+        public override void _Draw() => DrawRect(new Rect2(-_w * 0.5f, _h * 0.5f - 3f, _w, 3f), new Color(0.95f, 0.22f, 0.28f, 0.72f), true);
     }
 }

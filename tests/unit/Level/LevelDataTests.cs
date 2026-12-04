@@ -40,7 +40,7 @@ public class LevelDataTests
 
         var c = level.RespawnCandidates();
 
-        Assert.Equal(new RespawnCandidate(14 * 16, 32 * 16), c[1]);
+        Assert.Equal(new RespawnCandidate(14 * 16, 32 * 16, true, 1), c[1]);
     }
 
     [Fact]

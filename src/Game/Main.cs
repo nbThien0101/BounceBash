@@ -6,25 +6,20 @@ using Godot;
 namespace BounceBash.Game;
 
 /// <summary>
-/// Root of the game (res://src/Scenes/Main.tscn, node name "Main"). Loads data,
-/// owns the <see cref="NetSession"/> and swaps between the menu and a match.
-///
-/// Debug args (after "--"), for smoke runs and screenshots:
-/// <c>--mode=solo|pve|host|join</c>, <c>--bots=N</c>, <c>--ip=ADDR</c>,
-/// <c>--autostart=N</c> (host starts once N humans are in), <c>--autopilot</c>
-/// (local slot plays itself).
+/// Root of the game (res://src/Scenes/Main.tscn, node "Main"). Owns <see cref="NetSession"/>,
+/// <see cref="AudioManager"/>, <see cref="GameSettings"/>, and swaps cleanly between Menu and Match.
 /// </summary>
 public partial class Main : Node
 {
     private const string TuningPath = "res://assets/data/tuning_default.tres";
-    private const string LevelPath = "res://assets/data/level_greybox_solo.json";
 
     private Tuning _t = Tuning.GddPreset();
-    private LevelData _level = null!;
+    private readonly GameSettings _settings = new();
     private NetSession _net = null!;
+    private AudioManager _audio = null!;
     private Node? _screen;
     private MatchSetup? _lastOffline;
-    private int _seed = 1;
+    private int _seed = 2026;
 
     private string _argMode = "";
     private int _argBots = -1;
@@ -32,19 +27,22 @@ public partial class Main : Node
     private int _argAutostart;
     private bool _argAutopilot;
 
-    /// <inheritdoc />
     public override void _Ready()
     {
         InputSetup.EnsureActions();
         if (ResourceLoader.Exists(TuningPath) && GD.Load<TuningConfig>(TuningPath) is { } cfg) _t = cfg.ToCore();
         else GD.PushWarning($"Tuning resource missing at {TuningPath}; using GDD preset.");
-        _level = LevelData.Parse(FileAccess.GetFileAsString(LevelPath));
+
+        _audio = new AudioManager { Name = "AudioManager" };
+        AddChild(_audio);
+        _settings.Audio = _audio;
+        _audio.SyncBusVolumes(_settings.MusicVolume, _settings.SfxVolume);
 
         _net = new NetSession { Name = "NetSession" };
         AddChild(_net);
         _net.MatchStarted += OnNetMatchStarted;
         _net.Failed += msg => ShowMenu(msg);
-        _net.HostLost += () => ShowMenu("Host đã thoát hoặc mất kết nối.");
+        _net.HostLost += () => ShowMenu("Host đã thoát hoặc đóng phòng.");
         _net.LobbyChanged += TryAutostart;
 
         if (DebugCapture.Requested) AddChild(new DebugCapture { Name = "DebugCapture" });
@@ -53,9 +51,14 @@ public partial class Main : Node
         switch (_argMode)
         {
             case "solo": StartOffline(MatchMode.Solo, 0); break;
-            case "pve": StartOffline(MatchMode.Versus, _argBots < 0 ? 3 : _argBots); break;
-            case "host": DoHost(); for (int i = 0; i < Math.Max(0, _argBots); i++) _net.AddBot(); break;
-            case "join": DoJoin(_argIp); break;
+            case "pve": StartOffline(MatchMode.Versus, _argBots < 0 ? 1 : _argBots); break;
+            case "qa_temple": StartTempleQa(); break;
+            case "host":
+                DoHost();
+                for (int i = 0; i < Math.Max(0, _argBots); i++) _net.AddBot();
+                break;
+            case "join": DoJoin(_argIp, _t.LanPort); break;
+            case "verify_godot": RunGodotVerify(); break;
             default: ShowMenu(""); break;
         }
     }
@@ -70,35 +73,52 @@ public partial class Main : Node
             else if (a.StartsWith("--ip=")) _argIp = v;
             else if (a.StartsWith("--autostart=")) _argAutostart = int.Parse(v);
             else if (a == "--autopilot") _argAutopilot = true;
+            else if (a == "--combo=A") _settings.SelectedCombination = MapCombination.CombinationA;
+            else if (a == "--combo=B") _settings.SelectedCombination = MapCombination.CombinationB;
         }
     }
 
     private void ShowMenu(string message)
     {
+        _audio.SetMusicForSector(0, false, false);
         var menu = new MainMenu();
-        menu.Setup(_net, message, _t.LanPort);
+        menu.Setup(_net, _settings, message, _t.LanPort);
         menu.SoloPressed += () => StartOffline(MatchMode.Solo, 0);
         menu.PvePressed += bots => StartOffline(MatchMode.Versus, bots);
+        menu.TempleQaPressed += StartTempleQa;
         menu.HostPressed += DoHost;
+        menu.ResetRoomPressed += DoResetHostRoom;
         menu.JoinPressed += DoJoin;
         menu.LeavePressed += () => { _net.Leave(); ShowMenu(""); };
         Swap(menu);
-        DisplayServer.WindowSetTitle("Bounce Bash");
+        DisplayServer.WindowSetTitle("Bounce Bash — v1.0.1");
     }
 
     private void DoHost()
     {
-        Error err = _net.Host(_t.LanPort);
+        Error err = _net.Host(_t.LanPort, _settings.LocalGender, _settings.SelectedCombination);
         if (err != Error.Ok) { ShowMenu($"Không mở được phòng (cổng {_t.LanPort}): {err}"); return; }
         if (_screen is not MainMenu) ShowMenu("");
         ((MainMenu)_screen!).ShowLobby();
         DisplayServer.WindowSetTitle("Bounce Bash — HOST");
     }
 
-    private void DoJoin(string ip)
+    private void DoResetHostRoom()
     {
-        Error err = _net.Join(ip, _t.LanPort);
-        if (err != Error.Ok) { ShowMenu($"Không kết nối được {ip}: {err}"); return; }
+        if (!_net.IsHost) return;
+        _net.Leave();
+        DoHost();
+    }
+
+    private void DoJoin(string ip, int port)
+    {
+        Error err = _net.Join(ip, port, _settings.LocalGender);
+        if (err != Error.Ok)
+        {
+            if (_screen is MainMenu mm) mm.ShowJoinError($"Không kết nối được {ip}:{port} ({err}).");
+            else ShowMenu($"Không kết nối được {ip}:{port}.");
+            return;
+        }
         if (_screen is not MainMenu) ShowMenu("");
         ((MainMenu)_screen!).ShowLobby();
         DisplayServer.WindowSetTitle("Bounce Bash — CLIENT");
@@ -107,38 +127,115 @@ public partial class Main : Node
     private void TryAutostart()
     {
         if (_argAutostart <= 0 || !_net.IsHost || _screen is MatchRunner) return;
-        if (_net.Slots.Count(id => id != 0) >= _argAutostart) _net.StartMatch();
+        if (_net.Slots.Count(id => id != 0) >= _argAutostart) _net.StartMatch(_seed++);
     }
 
     private void StartOffline(MatchMode mode, int bots)
     {
         var roster = new PlayerSlot[1 + bots];
-        roster[0] = new PlayerSlot("P1", false);
-        for (int i = 1; i < roster.Length; i++) roster[i] = new PlayerSlot($"BOT {i + 1}", true);
-        var setup = new MatchSetup(mode, roster, new long[roster.Length], 0, NetRole.Offline, _argAutopilot, _seed++);
+        roster[0] = new PlayerSlot("P1", false, _settings.LocalGender);
+        for (int i = 1; i < roster.Length; i++)
+        {
+            var g = i % 2 == 1 ? CharacterGender.Female : CharacterGender.Male;
+            roster[i] = new PlayerSlot($"P{i + 1}", true, g);
+        }
+        var setup = new MatchSetup(mode, roster, new long[roster.Length], 0, NetRole.Offline, _argAutopilot, _seed++, _settings.SelectedCombination);
         _lastOffline = setup;
         StartRunner(setup);
     }
 
-    private void OnNetMatchStarted(long[] slots)
+    private void StartTempleQa()
     {
-        var roster = slots.Select((id, i) => new PlayerSlot(id == 0 ? $"BOT {i + 1}" : $"P{i + 1}", id == 0)).ToArray();
+        var roster = new[]
+        {
+            new PlayerSlot("P1", false, _settings.LocalGender),
+            new PlayerSlot("P2", true, CharacterGender.Female),
+            new PlayerSlot("P3", true, CharacterGender.Male),
+        };
+        var setup = new MatchSetup(MatchMode.Versus, roster, new long[3], 0, NetRole.Offline, _argAutopilot, _seed++, _settings.SelectedCombination, StartInTempleQa: true);
+        _lastOffline = setup;
+        StartRunner(setup);
+    }
+
+    private void OnNetMatchStarted(long[] slots, CharacterGender[] genders, MapCombination combo, int seed)
+    {
+        var roster = slots.Select((id, i) => new PlayerSlot(
+            $"P{i + 1}",
+            id == 0,
+            i < genders.Length ? genders[i] : CharacterGender.Male)).ToArray();
         int local = Array.IndexOf(slots, _net.LocalId);
         var role = _net.IsHost ? NetRole.Host : NetRole.Client;
-        StartRunner(new MatchSetup(MatchMode.Versus, roster, slots, local, role, _argAutopilot, _seed++));
+        StartRunner(new MatchSetup(MatchMode.Versus, roster, slots, local, role, _argAutopilot, seed, combo));
     }
 
     private void StartRunner(MatchSetup setup)
     {
+        var level = ModuleCatalog.BuildTower(setup.Combination, setup.Seed, out var resolvedCombo);
+        var resolvedSetup = setup with { Combination = resolvedCombo };
+
         var runner = new MatchRunner();
-        runner.Setup(setup, _level, _t, setup.Role == NetRole.Offline ? null : _net);
+        runner.Setup(resolvedSetup, level, _t, setup.Role == NetRole.Offline ? null : _net, _audio, _settings);
         runner.RestartRequested += () =>
         {
-            if (setup.Role == NetRole.Host) _net.StartMatch();
-            else if (_lastOffline is not null) StartRunner(_lastOffline with { Seed = _seed++ });
+            if (setup.Role == NetRole.Host) _net.StartMatch(_seed++);
+            else if (setup.Role == NetRole.Offline && _lastOffline is not null) StartRunner(_lastOffline with { Seed = _seed++ });
         };
         runner.ExitRequested += () => { _net.Leave(); ShowMenu(""); };
         Swap(runner);
+    }
+
+    private void RunGodotVerify()
+    {
+        bool ok = true;
+        void Check(bool cond, string msg)
+        {
+            if (!cond) { ok = false; GD.PushError("[VERIFY_GODOT FAIL] " + msg); }
+            else GD.Print("[VERIFY_GODOT OK] " + msg);
+        }
+
+        Check(_audio.LoadedStreamCount == 25, $"AudioManager loaded 25/25 WAV streams (actual={_audio.LoadedStreamCount})");
+        Check(AudioServer.GetBusIndex(AudioManager.BusMusic) >= 0
+           && AudioServer.GetBusIndex(AudioManager.BusSfx) >= 0
+           && AudioServer.GetBusIndex(AudioManager.BusVoice) >= 0, "Audio buses Music/SFX/Voice registered");
+
+        _audio.SetMusicForSector(0, false, true); Check(_audio.ActiveBgmTrack == BgmTrack.Sector1Forest, "BGM Sector 1 Forest");
+        _audio.SetMusicForSector(1, false, true); Check(_audio.ActiveBgmTrack == BgmTrack.Sector2Mountain, "BGM Sector 2 Mountain");
+        _audio.SetMusicForSector(2, false, true); Check(_audio.ActiveBgmTrack == BgmTrack.Sector3Temple, "BGM Sector 3 Temple");
+        _audio.SetMusicForSector(2, true, true);  Check(_audio.ActiveBgmTrack == BgmTrack.TemplePeak, "BGM Temple Peak");
+        _audio.PlayChargePulse(0.5f, true, false);
+        _audio.PlayChargePulse(0.6f, true, false);
+        Check(_audio.SuppressedSpamCount >= 1, $"Audio cooldown anti-spam active (suppressed={_audio.SuppressedSpamCount})");
+        _audio.StopChargeCue();
+
+        Check(!InputMap.HasAction("cancel"), "Obsolete D-09 cancel InputAction absent");
+
+        var pv = new PlayerView();
+        pv.Setup(_t, 0, "P1", CharacterGender.Male, true);
+        AddChild(pv);
+        Check(pv.HasAccentShader, "player_accent.gdshader loaded on PlayerView");
+        Check(pv.LoadedTextureCount == 8, $"Male sprites 8/8 loaded (actual={pv.LoadedTextureCount})");
+        var snapWalk = new PlayerSnapshot(100, 100, 1, 0, true, PlayerStatus.Active, 3, 0, false, true, true, CharacterGender.Female, 0, 0, 0, 1);
+        pv.Apply(snapWalk, 0f);
+        Check(pv.LoadedTextureCount == 8, $"Female sprites 8/8 loaded (actual={pv.LoadedTextureCount})");
+        var texA = pv.CurrentSpriteTexture;
+        pv.Apply(snapWalk, 0.16f);
+        var texB = pv.CurrentSpriteTexture;
+        Check(texA is not null && texB is not null && texA != texB, "Continuous Idle<->Move walk toggle alternates sprite frames");
+        pv.QueueFree();
+
+        var lvlA = ModuleCatalog.BuildTower(MapCombination.CombinationA, 2026, out _);
+        var lvlB = ModuleCatalog.BuildTower(MapCombination.CombinationB, 2026, out _);
+        Check(lvlA.HeightPx == 3840f && lvlB.HeightPx == 3840f, "Combination A & B build 3840px towers");
+
+        StartOffline(MatchMode.Versus, 3);
+        Check(_screen is MatchRunner, "MatchRunner mounts PvE Versus 4-player match cleanly");
+        CallDeferred(nameof(FinishGodotVerify), ok);
+    }
+
+    private void FinishGodotVerify(bool ok)
+    {
+        GD.Print(ok ? "[VERIFY_GODOT] ALL CHECKS PASSED" : "[VERIFY_GODOT] FAILED");
+        GetTree().Quit(ok ? 0 : 1);
     }
 
     private void Swap(Node next)

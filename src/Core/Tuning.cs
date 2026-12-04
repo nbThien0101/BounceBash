@@ -6,7 +6,7 @@ namespace BounceBash.Core;
 /// Units: px, s. Coordinates are screen space (Y grows downward).
 /// Source: design/gdd/bounce-bash-gdd-v1.0.1.md §1.3.2.
 /// </summary>
-public sealed class Tuning
+public sealed record Tuning
 {
     /// <summary>Grounded walk speed (px/s).</summary>
     public float WalkSpeed { get; init; }
@@ -78,6 +78,26 @@ public sealed class Tuning
     public int BotChargeJitterTicks { get; init; }
     /// <summary>LAN port (GDD default 7777).</summary>
     public int LanPort { get; init; }
+    /// <summary>Anti-stalemate: combined horizontal progress speed threshold (px/s). GDD: TBD tuning.</summary>
+    public float StalemateProgressThreshold { get; init; }
+    /// <summary>Kinetic Nullifier duration (s). GDD v1.0.1: 8 s.</summary>
+    public float NullifierDuration { get; init; }
+    /// <summary>Kinetic Nullifier spawn cooldown (s). GDD: TBD tuning.</summary>
+    public float NullifierCooldown { get; init; }
+    /// <summary>Direction Lock duration (s). GDD v1.0.1: 10 s preset.</summary>
+    public float DirectionLockDuration { get; init; }
+    /// <summary>Direction Lock spawn cooldown (s). GDD: TBD tuning.</summary>
+    public float DirectionLockCooldown { get; init; }
+    /// <summary>Recovery Buff spawn cooldown (s). GDD: TBD tuning.</summary>
+    public float RecoveryCooldown { get; init; }
+    /// <summary>Collapsing platform T warn delay before collapsing (s). GDD preset: 1.5 s.</summary>
+    public float CollapseTriggerDelay { get; init; }
+    /// <summary>Collapsing platform T inactive duration while collapsed (s). GDD preset: 4.0 s.</summary>
+    public float CollapseInactiveDuration { get; init; }
+    /// <summary>Collapsing platform T restore warning duration (s). GDD preset: 0.5 s.</summary>
+    public float CollapseRestoreWarning { get; init; }
+    /// <summary>GoalZone visual/physical capture margin height above pedestal (px).</summary>
+    public float GoalCaptureHeight { get; init; }
 
     /// <summary>
     /// The v0.1 / v1.0.1 preset from the GDD table. Used by tests and as the
@@ -99,7 +119,7 @@ public sealed class Tuning
         RestitutionCeiling = 0.45f,
         RestitutionPlayer = 0.88f,
         GroundDeceleration = 900f,
-        SlickDeceleration = 150f,
+        SlickDeceleration = 280f,
         LandingRecovery = 0.05f,
         FacingEpsilon = 8f,
         MinWallBounce = 65f,
@@ -120,5 +140,15 @@ public sealed class Tuning
         BotReactionTime = 0.25f,
         BotChargeJitterTicks = 1,
         LanPort = 7777,
+        StalemateProgressThreshold = 12f,
+        NullifierDuration = 8f,
+        NullifierCooldown = 6f,
+        DirectionLockDuration = 10f,
+        DirectionLockCooldown = 10f,
+        RecoveryCooldown = 12f,
+        CollapseTriggerDelay = 1.5f,
+        CollapseInactiveDuration = 4.0f,
+        CollapseRestoreWarning = 0.5f,
+        GoalCaptureHeight = 48f,
     };
 }

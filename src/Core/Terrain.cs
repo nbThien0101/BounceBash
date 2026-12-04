@@ -4,13 +4,14 @@ using System.Collections.Generic;
 namespace BounceBash.Core;
 
 /// <summary>Solid axis-aligned block in px (screen space, Y down).</summary>
-/// <param name="Left">Left edge.</param>
-/// <param name="Top">Top edge (standing surface).</param>
-/// <param name="Right">Right edge.</param>
-/// <param name="Bottom">Bottom edge.</param>
-/// <param name="Surface">Friction modifier of the top surface.</param>
-/// <param name="Standable">True when the top is a place to stand and plan from (not a W/C block).</param>
-public readonly record struct Block(float Left, float Top, float Right, float Bottom, SurfaceKind Surface, bool Standable)
+public readonly record struct Block(
+    float Left,
+    float Top,
+    float Right,
+    float Bottom,
+    SurfaceKind Surface,
+    bool Standable,
+    bool IsTrap = false)
 {
     /// <summary>Width in px.</summary>
     public float Width => Right - Left;
@@ -20,17 +21,39 @@ public readonly record struct Block(float Left, float Top, float Right, float Bo
 }
 
 /// <summary>
-/// Static level geometry used by the engine-independent simulation. Built from
+/// Level geometry used by the engine-independent simulation. Built from
 /// <see cref="LevelData"/>; block order matches <see cref="LevelData.Platforms"/>.
+/// Uses 128 px vertical spatial buckets so <see cref="FirstOverlap"/> stays fast on 3840 px towers
+/// while preserving exact ascending block index priority.
 /// </summary>
 public sealed class Terrain
 {
+    private const float BucketHeight = 128f;
+    private readonly bool[] _solid;
+    private readonly int[][] _buckets;
+
     /// <summary>Create from explicit blocks (tests).</summary>
     public Terrain(IReadOnlyList<Block> blocks, float width, float height)
     {
         Blocks = blocks ?? throw new ArgumentNullException(nameof(blocks));
         Width = width;
         Height = height;
+        _solid = new bool[blocks.Count];
+        Array.Fill(_solid, true);
+
+        int count = Math.Max(1, (int)MathF.Ceiling(height / BucketHeight) + 2);
+        var lists = new List<int>[count];
+        for (int b = 0; b < count; b++) lists[b] = new List<int>();
+
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            int b0 = Math.Clamp((int)MathF.Floor(blocks[i].Top / BucketHeight), 0, count - 1);
+            int b1 = Math.Clamp((int)MathF.Floor(blocks[i].Bottom / BucketHeight), 0, count - 1);
+            for (int b = b0; b <= b1; b++) lists[b].Add(i);
+        }
+
+        _buckets = new int[count][];
+        for (int b = 0; b < count; b++) _buckets[b] = lists[b].ToArray();
     }
 
     /// <summary>All blocks.</summary>
@@ -50,17 +73,49 @@ public sealed class Terrain
         foreach (var p in level.Platforms)
         {
             string kind = p.Kind.ToUpperInvariant();
-            list.Add(new Block(p.X * ts, p.Y * ts, (p.X + p.W) * ts, (p.Y + p.H) * ts, p.Surface,
-                Standable: kind is not ("W" or "C")));
+            list.Add(new Block(
+                p.X * ts, p.Y * ts, (p.X + p.W) * ts, (p.Y + p.H) * ts,
+                p.Surface,
+                Standable: kind is not ("W" or "C"),
+                IsTrap: kind == "T"));
         }
         return new Terrain(list, level.WidthPx, level.HeightPx);
     }
 
-    /// <summary>Index of the first block overlapping the box, or −1.</summary>
+    /// <summary>Set whether a dynamic block (trap T) is currently solid.</summary>
+    public void SetSolid(int blockIndex, bool solid)
+    {
+        if (blockIndex >= 0 && blockIndex < _solid.Length) _solid[blockIndex] = solid;
+    }
+
+    /// <summary>True if the block index is currently solid.</summary>
+    public bool IsSolid(int blockIndex) => blockIndex >= 0 && blockIndex < _solid.Length && _solid[blockIndex];
+
+    /// <summary>True if standing on <paramref name="blockIndex"/> may update Last Grounded Height.</summary>
+    public bool CanRecordLgh(int blockIndex) =>
+        blockIndex >= 0 && blockIndex < Blocks.Count && Blocks[blockIndex].Standable && !Blocks[blockIndex].IsTrap;
+
+    /// <summary>Index of the first solid block overlapping the box, or −1.</summary>
     public int FirstOverlap(float l, float t, float r, float b)
     {
+        int b0 = Math.Clamp((int)MathF.Floor(t / BucketHeight), 0, _buckets.Length - 1);
+        int b1 = Math.Clamp((int)MathF.Floor(b / BucketHeight), 0, _buckets.Length - 1);
+        if (b0 == b1)
+        {
+            foreach (int i in _buckets[b0])
+                if (_solid[i] && Blocks[i].Overlaps(l, t, r, b)) return i;
+            return -1;
+        }
+
         for (int i = 0; i < Blocks.Count; i++)
-            if (Blocks[i].Overlaps(l, t, r, b)) return i;
+            if (_solid[i] && Blocks[i].Overlaps(l, t, r, b)) return i;
         return -1;
+    }
+
+    /// <summary>True when a collider placed at (<paramref name="x"/>, <paramref name="feetY"/>) has clear headroom above the surface.</summary>
+    public bool HasClearance(float x, float feetY, float width, float height)
+    {
+        float hw = width * 0.5f;
+        return FirstOverlap(x - hw, feetY - height, x + hw, feetY - 0.5f) < 0;
     }
 }

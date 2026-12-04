@@ -39,4 +39,22 @@ internal static class TestLevels
 
     /// <summary>Terrain of <see cref="Tower"/>.</summary>
     public static Terrain TowerTerrain() => Terrain.FromLevel(Tower());
+
+    /// <summary>Open flat-floor arena with side walls, ideal for isolated item/trap/collision tests.</summary>
+    public static LevelData FlatFloor(int heightTiles = 30) => new()
+    {
+        Id = "test_flat",
+        TileSize = 16,
+        WidthTiles = 40,
+        HeightTiles = heightTiles,
+        Spawn = new TilePoint { X = 10, Y = heightTiles - 2 },
+        SpawnSpacing = 4,
+        Goal = new TileRect { X = 18, Y = 2, W = 4, H = 2 },
+        Platforms = new List<PlatformData>
+        {
+            new() { X = 0, Y = heightTiles - 2, W = 40, H = 2, Kind = "ground" },
+            new() { X = 0, Y = 0, W = 1, H = heightTiles - 2, Kind = "W", Respawn = false },
+            new() { X = 39, Y = 0, W = 1, H = heightTiles - 2, Kind = "W", Respawn = false },
+        },
+    };
 }

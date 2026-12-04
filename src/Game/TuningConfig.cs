@@ -58,7 +58,18 @@ public partial class TuningConfig : Resource
     [Export] public float StalemateDelay { get; set; } = P.StalemateDelay;
     [Export] public float StalemateProtection { get; set; } = P.StalemateProtection;
     [Export] public float SeparationImpulse { get; set; } = P.SeparationImpulse;
+    [Export] public float StalemateProgressThreshold { get; set; } = P.StalemateProgressThreshold;
     [Export] public int LanPort { get; set; } = P.LanPort;
+
+    [ExportGroup("Items and Traps")]
+    [Export] public float NullifierDuration { get; set; } = P.NullifierDuration;
+    [Export] public float NullifierCooldown { get; set; } = P.NullifierCooldown;
+    [Export] public float DirectionLockDuration { get; set; } = P.DirectionLockDuration;
+    [Export] public float DirectionLockCooldown { get; set; } = P.DirectionLockCooldown;
+    [Export] public float RecoveryCooldown { get; set; } = P.RecoveryCooldown;
+    [Export] public float CollapseTriggerDelay { get; set; } = P.CollapseTriggerDelay;
+    [Export] public float CollapseInactiveDuration { get; set; } = P.CollapseInactiveDuration;
+    [Export] public float CollapseRestoreWarning { get; set; } = P.CollapseRestoreWarning;
 
     [ExportGroup("Bot")]
     [Export] public float BotReactionTime { get; set; } = P.BotReactionTime;
@@ -99,6 +110,16 @@ public partial class TuningConfig : Resource
         StalemateDelay = StalemateDelay,
         StalemateProtection = StalemateProtection,
         SeparationImpulse = SeparationImpulse,
+        StalemateProgressThreshold = StalemateProgressThreshold,
+        NullifierDuration = NullifierDuration,
+        NullifierCooldown = NullifierCooldown,
+        DirectionLockDuration = DirectionLockDuration,
+        DirectionLockCooldown = DirectionLockCooldown,
+        RecoveryCooldown = RecoveryCooldown,
+        CollapseTriggerDelay = CollapseTriggerDelay,
+        CollapseInactiveDuration = CollapseInactiveDuration,
+        CollapseRestoreWarning = CollapseRestoreWarning,
+        GoalCaptureHeight = P.GoalCaptureHeight,
         BotReactionTime = BotReactionTime,
         BotChargeJitterTicks = BotChargeJitterTicks,
         LanPort = LanPort,

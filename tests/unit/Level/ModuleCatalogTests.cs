@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BounceBash.Core;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace BounceBash.Tests.Level;
+
+public class ModuleCatalogTests
+{
+    private const float Dt = 1f / 60f;
+    private readonly ITestOutputHelper _out;
+
+    public ModuleCatalogTests(ITestOutputHelper output) => _out = output;
+
+    [Theory]
+    [InlineData("Forest0")]
+    [InlineData("Forest1")]
+    [InlineData("Mountain0")]
+    [InlineData("Mountain1")]
+    [InlineData("Temple0")]
+    public void SingleModule_HasCanonicalSectorDimensionsAndFullReachability(string moduleId)
+    {
+        var level = ModuleCatalog.BuildSingleModule(moduleId);
+        Assert.Equal(16, level.TileSize);
+        Assert.Equal(40, level.WidthTiles);
+        Assert.Equal(80, level.HeightTiles);
+        Assert.Equal(640f, level.WidthPx);
+        Assert.Equal(1280f, level.HeightPx);
+
+        var t = Tuning.GddPreset();
+        var unreachable = LevelValidator.FindUnreachable(level, t);
+        if (unreachable.Count > 0)
+            _out.WriteLine($"LevelValidator flags ({moduleId}):\n" + string.Join("\n", unreachable));
+
+        var terrain = Terrain.FromLevel(level);
+        var graph = NavGraph.Build(terrain, t, Dt);
+        var m = new Core.Match(level, t, MatchMode.Solo, new[] { new PlayerSlot("BOT", true) }, 360f);
+        var brain = new BotBrain(graph, m, 0, new Random(42));
+
+        // Ground is at block index 2 (after W_L=0, W_R=1)
+        var path = graph.FindPath(2, brain.IsGoalBlock);
+        if (path is null)
+        {
+            var reach = graph.ReachableTo(brain.IsGoalBlock);
+            for (int i = 0; i < level.Platforms.Count; i++)
+            {
+                var p = level.Platforms[i];
+                if (!terrain.Blocks[i].Standable) continue;
+                _out.WriteLine($"  [{i:D2}] {p.Tag} ({p.X},{p.Y} w={p.W}) out=[{string.Join(",", graph.Neighbours(i))}] reachGoal={reach.Contains(i)} goal={brain.IsGoalBlock(i)}");
+            }
+        }
+        _out.WriteLine($"{moduleId} NavGraph path: {(path is null ? "NULL" : string.Join(" -> ", path))}");
+        Assert.NotNull(path);
+        Assert.Empty(unreachable);
+    }
+
+    [Theory]
+    [InlineData(MapCombination.CombinationA)]
+    [InlineData(MapCombination.CombinationB)]
+    public void FullTower_Has3840Height_AndNavGraphReachesGoalFromGround(MapCombination combo)
+    {
+        var level = ModuleCatalog.BuildTower(combo, seed: 2026, out var resolved);
+        Assert.Equal(combo, resolved);
+        Assert.Equal(640f, level.WidthPx);
+        Assert.Equal(3840f, level.HeightPx);
+        Assert.Equal(3, level.Sectors.Count);
+
+        var t = Tuning.GddPreset();
+        var unreachable = LevelValidator.FindUnreachable(level, t);
+        if (unreachable.Count > 0)
+            _out.WriteLine($"Unreachable in {combo}:\n" + string.Join("\n", unreachable));
+        Assert.Empty(unreachable);
+
+        var terrain = Terrain.FromLevel(level);
+        var graph = NavGraph.Build(terrain, t, Dt);
+        var m = new Core.Match(level, t, MatchMode.Versus, new[] { new PlayerSlot("P1", true), new PlayerSlot("P2", true) }, 360f);
+        var brain = new BotBrain(graph, m, 0, new Random(99));
+
+        var path = graph.FindPath(2, brain.IsGoalBlock);
+        _out.WriteLine($"{combo} full path ({path?.Count ?? 0} hops): {(path is null ? "NULL" : string.Join(" -> ", path))}");
+        Assert.NotNull(path);
+
+        // Also verify Temple Roof Cap recovery routes (F_L and F_R -> Goal) exist!
+        int fL = level.Platforms.FindIndex(p => p.Tag == "F_L");
+        int fR = level.Platforms.FindIndex(p => p.Tag == "F_R");
+        Assert.True(fL >= 0 && fR >= 0);
+        Assert.NotNull(graph.FindPath(fL, brain.IsGoalBlock));
+        Assert.NotNull(graph.FindPath(fR, brain.IsGoalBlock));
+    }
+
+    [Theory]
+    [InlineData("Forest0")]
+    [InlineData("Forest1")]
+    [InlineData("Mountain0")]
+    [InlineData("Mountain1")]
+    [InlineData("Temple0")]
+    public void BotDrivingSingleModule_PhysicallyClimbsToExitOrGoal(string moduleId)
+    {
+        var level = ModuleCatalog.BuildSingleModule(moduleId);
+        var baseT = Tuning.GddPreset();
+        // Zero auto-scroll & zero jitter so the test asserts true physical reachability from Entry floor to Exit/Goal.
+        var t = new Tuning
+        {
+            WalkSpeed = baseT.WalkSpeed, Gravity = baseT.Gravity, MaxFallSpeed = baseT.MaxFallSpeed,
+            ChargeUpTime = baseT.ChargeUpTime, ChargeDownTime = baseT.ChargeDownTime,
+            JumpVerticalMin = baseT.JumpVerticalMin, JumpVerticalMax = baseT.JumpVerticalMax,
+            JumpHorizontalSpeed = baseT.JumpHorizontalSpeed, JumpHorizontalCap = baseT.JumpHorizontalCap,
+            JumpHorizontalMinDir = baseT.JumpHorizontalMinDir, RestitutionWall = baseT.RestitutionWall,
+            RestitutionCeiling = baseT.RestitutionCeiling, RestitutionPlayer = baseT.RestitutionPlayer,
+            GroundDeceleration = baseT.GroundDeceleration, SlickDeceleration = baseT.SlickDeceleration,
+            LandingRecovery = baseT.LandingRecovery, FacingEpsilon = baseT.FacingEpsilon,
+            MinWallBounce = baseT.MinWallBounce, SoloScrollSpeed = 0f,
+            RespawnMargin = baseT.RespawnMargin, RespawnDelay = baseT.RespawnDelay,
+            MaxHp = baseT.MaxHp, GhostDuration = baseT.GhostDuration, LghStableTime = baseT.LghStableTime,
+            ColliderWidth = baseT.ColliderWidth, ColliderHeight = baseT.ColliderHeight,
+            CameraLeaderAnchor = baseT.CameraLeaderAnchor, CameraSmoothing = baseT.CameraSmoothing,
+            GoalHoldTime = baseT.GoalHoldTime, StalemateDelay = baseT.StalemateDelay,
+            StalemateProtection = baseT.StalemateProtection, SeparationImpulse = baseT.SeparationImpulse,
+            StalemateProgressThreshold = baseT.StalemateProgressThreshold,
+            NullifierDuration = baseT.NullifierDuration, NullifierCooldown = baseT.NullifierCooldown,
+            DirectionLockDuration = baseT.DirectionLockDuration, DirectionLockCooldown = baseT.DirectionLockCooldown,
+            RecoveryCooldown = baseT.RecoveryCooldown, CollapseTriggerDelay = baseT.CollapseTriggerDelay,
+            CollapseInactiveDuration = baseT.CollapseInactiveDuration, CollapseRestoreWarning = baseT.CollapseRestoreWarning,
+            GoalCaptureHeight = baseT.GoalCaptureHeight,
+            BotReactionTime = baseT.BotReactionTime, BotChargeJitterTicks = 0, LanPort = baseT.LanPort,
+        };
+        var m = new Core.Match(level, t, MatchMode.Solo, new[] { new PlayerSlot("BOT", true) }, 360f, seed: 7);
+        var graph = NavGraph.Build(m.Terrain, t, Dt);
+        var brain = new BotBrain(graph, m, 0, new Random(7));
+        var input = new InputFrame[1];
+
+        int ticks = 0;
+        for (; ticks < 60 * 120 && !m.IsOver; ticks++)
+        {
+            input[0] = brain.Think(Dt);
+            m.Tick(input, Dt);
+        }
+
+        _out.WriteLine($"{moduleId}: outcome={m.Outcome} reason={m.Reason} pos=({m.Players[0].Body.Position.X:0},{m.Players[0].Body.Position.Y:0}) ticks={ticks} ({ticks / 60f:0.0}s) lives={m.Players[0].Lives.Current}");
+        Assert.Equal(OutcomeKind.Win, m.Outcome);
+        Assert.Equal(OutcomeReason.Potion, m.Reason);
+    }
+}

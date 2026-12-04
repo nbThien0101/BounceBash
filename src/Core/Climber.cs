@@ -7,13 +7,6 @@ namespace BounceBash.Core;
 /// One explorer's body and controller, simulated without the engine so the
 /// host, the bot planner and the tests all run the exact same rules.
 /// GDD v1.0.1 §1.2.1 (controls), §1.3.1 (bounce, L surface), §1.3.3 (LGH, Ghost).
-///
-/// Position is the feet: X = centre, Y = bottom of the collider (Y down).
-/// Movement is axis-separated (X then Y) against <see cref="Terrain"/> blocks;
-/// one tick moves at most MaxFallSpeed·dt (10 px at 60 Hz), below a 16 px tile.
-///
-/// States: GroundedIdle / GroundedMove / Charging (grounded, <see cref="JumpController.IsCharging"/>)
-/// / Airborne. Transitions come from <see cref="JumpController"/> and from collisions.
 /// </summary>
 public sealed class Climber
 {
@@ -52,7 +45,13 @@ public sealed class Climber
     /// <summary>Visual facing −1/+1.</summary>
     public int Facing { get; private set; } = 1;
 
-    /// <summary>Direction forbidden by Direction Lock (0 none). Items are not in this build.</summary>
+    /// <summary>Last resolved horizontal input direction (−1, 0, +1).</summary>
+    public int LastInputDir { get; private set; }
+
+    /// <summary>True while actively walking along a platform.</summary>
+    public bool IsWalking => Grounded && !Jump.IsCharging && LastInputDir != 0 && ProtectionLeft <= 0f;
+
+    /// <summary>Direction forbidden by Direction Lock (0 none).</summary>
     public int LockedDirection { get; set; }
 
     /// <summary>Last Grounded Height: feet Y of the last stable ground.</summary>
@@ -79,8 +78,17 @@ public sealed class Climber
     /// <summary>Raised on the tick a jump launches.</summary>
     public event Action? Jumped;
 
-    /// <summary>Raised on the tick the body touches down.</summary>
-    public event Action? Landed;
+    /// <summary>Raised on the tick the body touches down (passes pre-impact vertical speed in px/s).</summary>
+    public event Action<float>? Landed;
+
+    /// <summary>Raised on the tick charging starts.</summary>
+    public event Action? ChargeStarted;
+
+    /// <summary>Raised on the tick a charge is cancelled without launching.</summary>
+    public event Action? ChargeCancelled;
+
+    /// <summary>Raised on an airborne horizontal wall bounce (passes impact horizontal speed in px/s).</summary>
+    public event Action<float>? WallBounced;
 
     /// <summary>Place at <paramref name="feet"/> after a respawn: zero velocity and charge, Jump must be re-pressed, Ghost on.</summary>
     public void Respawn(Vector2 feet)
@@ -99,12 +107,20 @@ public sealed class Climber
     /// <summary>Advance one physics tick with the keys held this tick.</summary>
     public void Step(InputFrame input, Terrain terrain, float dt)
     {
-        int dir = _dir.Update(input.Left, input.Right, input.Left && !_prev.Left, input.Right && !_prev.Right);
-        bool cancelPressed = input.Cancel && !_prev.Cancel;
+        int dir = _dir.Update(
+            input.Left,
+            input.Right,
+            input.Left && !_prev.Left,
+            input.Right && !_prev.Right,
+            input.SameTickLastPressedDir);
+        LastInputDir = dir;
         _prev = input;
 
         Vector2 v = Velocity;
-        var result = Jump.Tick(new JumpTickInput(Grounded, input.Jump, cancelPressed, dir, LockedDirection, v.X), dt);
+        var result = Jump.Tick(new JumpTickInput(Grounded, input.Jump, dir, LockedDirection, v.X, input.JumpReleaseCapture), dt);
+
+        if (result.Event == JumpEvent.ChargeStarted) ChargeStarted?.Invoke();
+        else if (result.Event == JumpEvent.Cancelled) ChargeCancelled?.Invoke();
 
         if (result.Event == JumpEvent.Launched)
         {
@@ -117,7 +133,14 @@ public sealed class Climber
         {
             if (!Jump.IsCharging && dir != 0 && ProtectionLeft <= 0f)
             {
-                v.X = dir * _t.WalkSpeed;
+                if (Surface == SurfaceKind.Slick && MathF.Sign(v.X) == dir && MathF.Abs(v.X) > _t.WalkSpeed)
+                {
+                    v.X = MathF.Sign(v.X) * MathF.Max(_t.WalkSpeed, MathF.Abs(v.X) - _t.SlickDeceleration * dt);
+                }
+                else
+                {
+                    v.X = dir * _t.WalkSpeed;
+                }
                 Facing = dir;
             }
             else
@@ -137,8 +160,15 @@ public sealed class Climber
         Velocity = v;
         Move(terrain, dt);
 
-        if (Grounded) { _groundedTime += dt; if (_groundedTime >= _t.LghStableTime) LastGroundedY = Position.Y; }
-        else _groundedTime = 0f;
+        if (Grounded && terrain.CanRecordLgh(GroundBlock))
+        {
+            _groundedTime += dt;
+            if (_groundedTime >= _t.LghStableTime) LastGroundedY = Position.Y;
+        }
+        else
+        {
+            _groundedTime = 0f;
+        }
 
         if (GhostLeft > 0f) GhostLeft = MathF.Max(0f, GhostLeft - dt);
     }
@@ -160,11 +190,20 @@ public sealed class Climber
             {
                 Block b = terrain.Blocks[hit];
                 p.X = dx > 0f ? b.Left - hw : b.Right + hw;
-                if (wasGrounded) v.X = 0f; // walking into a wall stops, no bounce
-                else v.X = -MathF.Sign(dx) * MathF.Max(MathF.Abs(v.X) * _t.RestitutionWall, _t.MinWallBounce);
+                if (wasGrounded)
+                {
+                    v.X = 0f;
+                }
+                else
+                {
+                    float impactSpeed = MathF.Abs(v.X);
+                    v.X = -MathF.Sign(dx) * MathF.Max(impactSpeed * _t.RestitutionWall, _t.MinWallBounce);
+                    WallBounced?.Invoke(impactSpeed);
+                }
             }
         }
 
+        float preVy = v.Y;
         float dy = v.Y * dt;
         if (dy != 0f)
         {
@@ -194,7 +233,7 @@ public sealed class Climber
         if (Grounded && !wasGrounded)
         {
             Jump.NotifyLanded();
-            Landed?.Invoke();
+            Landed?.Invoke(MathF.Abs(preVy));
         }
     }
 }

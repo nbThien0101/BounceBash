@@ -35,7 +35,7 @@ public class ClimberTests
     {
         var terrain = TestLevels.TowerTerrain();
         var c = Settled(terrain, 300f);
-        var hold = new InputFrame(false, true, true, false);
+        var hold = new InputFrame(false, true, true);
         int full = (int)MathF.Round(T.ChargeUpTime / Dt) + 1;
 
         for (int i = 0; i < full; i++) c.Step(hold, terrain, Dt);
@@ -53,7 +53,7 @@ public class ClimberTests
         var terrain = TestLevels.TowerTerrain();
         var c = Settled(terrain, 300f);
 
-        for (int i = 0; i < 10; i++) c.Step(new InputFrame(false, false, true, false), terrain, Dt);
+        for (int i = 0; i < 10; i++) c.Step(new InputFrame(false, false, true), terrain, Dt);
         c.Step(InputFrame.None, terrain, Dt);
 
         Assert.True(c.Grounded);
@@ -79,7 +79,7 @@ public class ClimberTests
         var terrain = TestLevels.TowerTerrain();
         var c = Settled(terrain, 16f + T.ColliderWidth / 2f + 1f);
 
-        for (int i = 0; i < 5; i++) c.Step(new InputFrame(true, false, false, false), terrain, Dt);
+        for (int i = 0; i < 5; i++) c.Step(new InputFrame(true, false, false), terrain, Dt);
 
         Assert.True(c.Grounded);
         Assert.Equal(0f, c.Velocity.X);
@@ -101,9 +101,11 @@ public class ClimberTests
     [Fact]
     public void InputFrame_PackRoundTrips()
     {
-        var f = new InputFrame(true, false, true, true);
+        var f = new InputFrame(true, false, true, SameTickLastPressedDir: -1, JumpReleaseCapture: 1);
+        var explicitCancel = new InputFrame(false, false, false, SameTickLastPressedDir: 1, JumpReleaseCapture: InputFrame.CaptureExplicitCancel);
 
         Assert.Equal(f, InputFrame.Unpack(f.Pack()));
+        Assert.Equal(explicitCancel, InputFrame.Unpack(explicitCancel.Pack()));
         Assert.Equal(0, InputFrame.None.Pack());
     }
 }

@@ -11,8 +11,8 @@ namespace BounceBash.Core;
 /// </summary>
 public static class LevelValidator
 {
-    /// <summary>Kinds that are not standing platforms (walls, ceilings).</summary>
-    private static readonly HashSet<string> NonStanding = new(StringComparer.OrdinalIgnoreCase) { "W", "C", "ground" };
+    /// <summary>Kinds that are not standing platforms (walls, ceilings, collapsing traps).</summary>
+    private static readonly HashSet<string> NonStanding = new(StringComparer.OrdinalIgnoreCase) { "W", "C", "T", "ground" };
 
     /// <summary>Return a message per platform that no single jump can reach. Empty = all reachable.</summary>
     public static IReadOnlyList<string> FindUnreachable(LevelData level, Tuning tuning)

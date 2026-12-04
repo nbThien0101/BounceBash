@@ -23,6 +23,16 @@ public static class ChargeCurve
         return Math.Clamp(q, 0f, 1f);
     }
 
+    /// <summary>True during the rising Min→Max half-cycle for <paramref name="t"/> seconds held.</summary>
+    public static bool IsRising(float t, float upTime, float downTime)
+    {
+        if (upTime <= 0f || downTime <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(upTime), "Charge phase durations must be positive.");
+        if (t <= 0f) return true;
+        float tau = t % (upTime + downTime);
+        return tau <= upTime;
+    }
+
     /// <summary>Vertical launch speed V(t) (px/s, positive = upward magnitude).</summary>
     public static float VerticalSpeed(float t, Tuning tuning)
     {

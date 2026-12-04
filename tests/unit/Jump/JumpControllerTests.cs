@@ -10,10 +10,10 @@ public class JumpControllerTests
     private readonly Tuning _tuning = Tuning.GddPreset();
 
     private static JumpTickInput Hold(int dir = 0, int locked = 0) =>
-        new(Grounded: true, JumpHeld: true, CancelPressed: false, HeldDirection: dir, LockedDirection: locked, InertiaVx: 0f);
+        new(Grounded: true, JumpHeld: true, HeldDirection: dir, LockedDirection: locked, InertiaVx: 0f);
 
-    private static JumpTickInput Release(int dir, int locked = 0) =>
-        new(Grounded: true, JumpHeld: false, CancelPressed: false, HeldDirection: dir, LockedDirection: locked, InertiaVx: 0f);
+    private static JumpTickInput Release(int dir, int locked = 0, sbyte releaseOverride = 0) =>
+        new(Grounded: true, JumpHeld: false, HeldDirection: dir, LockedDirection: locked, InertiaVx: 0f, ReleaseDirOverride: releaseOverride);
 
     private JumpController Charging(int ticks = 10)
     {
@@ -49,27 +49,25 @@ public class JumpControllerTests
     }
 
     [Fact]
-    public void PressCancel_ResetsChargeAndRequiresRepress()
+    public void ReleaseAfterDirectionReleasedSameTick_CancelsWithoutLaunching()
     {
-        // T-IN-03
+        // D-08/D-09: No dedicated S/Down cancel key; releasing direction before Jump in same tick cancels.
         var jc = Charging();
 
-        var r = jc.Tick(Hold() with { CancelPressed = true }, Dt);
-        var stillHolding = jc.Tick(Hold(), Dt);
+        var r = jc.Tick(Release(dir: 1, releaseOverride: InputFrame.CaptureExplicitCancel), Dt);
 
         Assert.Equal(JumpEvent.Cancelled, r.Event);
-        Assert.Equal(JumpEvent.None, stillHolding.Event);
         Assert.False(jc.IsCharging);
-        Assert.True(jc.RequireRepress);
+        Assert.False(jc.RequireRepress);
+        Assert.Equal(0f, jc.ChargeTime);
     }
 
     [Fact]
-    public void AfterCancel_ReleaseAndPressAgain_ChargesFromMin()
+    public void AfterCancel_PressJumpAgain_ChargesFromMin()
     {
         var jc = Charging();
-        jc.Tick(Hold() with { CancelPressed = true }, Dt);
-
         jc.Tick(Release(dir: 0), Dt);
+
         var r = jc.Tick(Hold(), Dt);
 
         Assert.Equal(JumpEvent.ChargeStarted, r.Event);

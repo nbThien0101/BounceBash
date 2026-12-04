@@ -13,8 +13,7 @@ public readonly record struct Launch(float X, int Dir, int ChargeTicks);
 /// <summary>
 /// Platform graph for the bot. Nodes are standable blocks; an edge A→B exists
 /// when a jump from A, simulated with the real <see cref="Climber"/> rules,
-/// lands on B. Built once per match on the host. GDD v1.0.1 §1.5 (bot uses the
-/// same physics as players, no cheating).
+/// lands on B. Built once per match on the host. GDD v1.0.1 §1.2.6.
 /// </summary>
 public sealed class NavGraph
 {
@@ -64,19 +63,24 @@ public sealed class NavGraph
                 foreach (int dir in new[] { -1, 1 })
                 for (int n = 1; n <= g.MaxChargeTicks; n++)
                 {
-                    int to = SimulateLanding(terrain, tuning, dt, new Vector2(x, b.Top), dir, n);
+                    int to = SimulateLanding(terrain, tuning, dt, new Vector2(x, b.Top), dir, n, maxDropPx: 440f);
                     if (to < 0 || to == from || !terrain.Blocks[to].Standable) continue;
-                    if (!g._launches.TryGetValue((from, to), out var list))
-                    {
-                        list = new List<Launch>();
-                        g._launches[(from, to)] = list;
-                        g._out[from].Add(to);
-                    }
-                    list.Add(new Launch(x, dir, n));
+                    AddLaunch(g, from, to, new Launch(x, dir, n));
                 }
             }
         }
         return g;
+    }
+
+    private static void AddLaunch(NavGraph g, int from, int to, Launch launch)
+    {
+        if (!g._launches.TryGetValue((from, to), out var list))
+        {
+            list = new List<Launch>();
+            g._launches[(from, to)] = list;
+            g._out[from].Add(to);
+        }
+        list.Add(launch);
     }
 
     /// <summary>
@@ -84,32 +88,43 @@ public sealed class NavGraph
     /// <paramref name="chargeTicks"/> ticks, release Jump holding dir, then no keys until landing.
     /// Returns the block landed on, or −1 (fell out / timed out / never launched).
     /// </summary>
-    public static int SimulateLanding(Terrain terrain, Tuning tuning, float dt, Vector2 feet, int dir, int chargeTicks, int maxAirTicks = 300)
+    public static int SimulateLanding(
+        Terrain terrain,
+        Tuning tuning,
+        float dt,
+        Vector2 feet,
+        int dir,
+        int chargeTicks,
+        int maxAirTicks = 240,
+        float maxDropPx = float.PositiveInfinity)
     {
         var c = new Climber(tuning, feet);
         int settle = (int)MathF.Ceiling(tuning.LandingRecovery / dt) + 2;
         for (int i = 0; i < settle; i++) c.Step(InputFrame.None, terrain, dt);
         if (!c.Grounded) return -1;
 
-        var hold = new InputFrame(dir < 0, dir > 0, true, false);
+        var hold = new InputFrame(dir < 0, dir > 0, true);
         for (int i = 0; i < chargeTicks; i++) c.Step(hold, terrain, dt);
         c.Step(hold with { Jump = false }, terrain, dt);
         if (c.Grounded) return -1;
 
+        float dropLimit = feet.Y + maxDropPx;
         for (int i = 0; i < maxAirTicks; i++)
         {
             c.Step(InputFrame.None, terrain, dt);
-            if (c.Grounded) return c.GroundBlock;
-            if (c.Position.Y > terrain.Height + 64f) return -1;
+            if (c.Grounded && MathF.Abs(c.Velocity.X) < 1f) return c.GroundBlock;
+            if (c.Position.Y > terrain.Height + 64f || c.Position.Y > dropLimit) return -1;
         }
         return -1;
     }
 
-    /// <summary>Fewest-jumps path (BFS; every jump costs the same) to any goal block, or null.</summary>
-    /// <param name="from">Start block.</param>
-    /// <param name="isGoal">Goal test.</param>
-    /// <param name="blocked">Edges to skip (recently failed).</param>
-    public List<int>? FindPath(int from, Func<int, bool> isGoal, ISet<(int, int)>? blocked = null)
+    /// <summary>Fewest-jumps path (BFS) to any goal block, or null.</summary>
+    public List<int>? FindPath(
+        int from,
+        Func<int, bool> isGoal,
+        ISet<(int, int)>? blocked = null,
+        Func<int, bool>? isNodeAvailable = null,
+        int forbiddenDir = 0)
     {
         if (from < 0 || from >= _out.Length) return null;
         var prev = new int[_out.Length];
@@ -130,10 +145,55 @@ public sealed class NavGraph
             foreach (int nxt in _out[cur])
             {
                 if (prev[nxt] != -2 || (blocked?.Contains((cur, nxt)) ?? false)) continue;
+                if (isNodeAvailable != null && !isNodeAvailable(nxt)) continue;
+                if (forbiddenDir != 0 && !HasAllowedLaunch(cur, nxt, forbiddenDir)) continue;
                 prev[nxt] = cur;
                 queue.Enqueue(nxt);
             }
         }
         return null;
+    }
+
+    /// <summary>True when <paramref name="block"/> is a standable platform lying within <paramref name="goal"/>.</summary>
+    public bool IsGoalBlock(int block, (float L, float T, float R, float B) goal)
+    {
+        if (block < 0 || block >= Terrain.Blocks.Count) return false;
+        var b = Terrain.Blocks[block];
+        return b.Standable && b.Left < goal.R && b.Right > goal.L && b.Top >= goal.T && b.Top <= goal.B + 1f;
+    }
+
+    /// <summary>Compute the set of block indices from which <paramref name="isGoal"/> is reachable.</summary>
+    public HashSet<int> ReachableTo(Func<int, bool> isGoal)
+    {
+        var rev = new List<int>[_out.Length];
+        for (int i = 0; i < rev.Length; i++) rev[i] = new List<int>();
+        for (int u = 0; u < _out.Length; u++)
+            foreach (int v in _out[u])
+                rev[v].Add(u);
+
+        var reach = new HashSet<int>();
+        var q = new Queue<int>();
+        for (int i = 0; i < _out.Length; i++)
+        {
+            if (Terrain.Blocks[i].Standable && isGoal(i))
+            {
+                reach.Add(i);
+                q.Enqueue(i);
+            }
+        }
+        while (q.Count > 0)
+        {
+            int v = q.Dequeue();
+            foreach (int u in rev[v])
+                if (reach.Add(u)) q.Enqueue(u);
+        }
+        return reach;
+    }
+
+    private bool HasAllowedLaunch(int from, int to, int forbiddenDir)
+    {
+        foreach (var l in Launches(from, to))
+            if (l.Dir != forbiddenDir) return true;
+        return false;
     }
 }

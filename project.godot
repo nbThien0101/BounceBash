@@ -14,6 +14,7 @@ config/name="Bounce Bash"
 config/description="Bounce Bash — The Adventure to the Forbidden Temple"
 run/main_scene="res://src/Scenes/Main.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+config/icon="res://assets/sprites/props/elixir.png"
 
 [display]
 
@@ -22,6 +23,7 @@ window/size/viewport_height=360
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="viewport"
+window/stretch/scale_mode="integer"
 
 [dotnet]
 
@@ -30,3 +32,6 @@ project/assembly_name="BounceBash"
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0
+environment/defaults/default_clear_color=Color(0.0666667, 0.0980392, 0.14902, 1)
+2d/snap/snap_2d_transforms_to_pixel=true
+2d/snap/snap_2d_vertices_to_pixel=true

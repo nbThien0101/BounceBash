@@ -1,91 +1,85 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using BounceBash.Core;
 using Godot;
 
 namespace BounceBash.Game;
 
 /// <summary>
-/// LAN session over ENet (GDD v1.0.1 §1.7: host-authoritative, port 7777, 2–4 players).
-/// The host owns the lobby (humans + bot slots) and the simulation; clients send
-/// one input byte per tick and draw the snapshots the host broadcasts.
-///
-/// Lives at /root/Main/NetSession on every peer so RPC paths match.
-/// Slot encoding on the wire: peer id per slot, 0 = bot.
+/// LAN session over ENet (GDD v1.0.1 §1.7.3: host-authoritative, port 7777, 2–4 players):
+/// - Host owns lobby (human slots, bot slots, P1..P4 genders, Map Combination, Seed &amp; CatalogVersion contract)
+/// - Clients send packed <see cref="InputFrame"/> bytes (incl. sub-tick order) per tick
+/// - Host broadcasts <see cref="MatchSnapshot"/> (UnreliableOrdered) AND <see cref="CoreEvent"/> bursts (Reliable).
 /// </summary>
 public partial class NetSession : Node
 {
-    /// <summary>Most players in a match.</summary>
     public const int MaxPlayers = 4;
 
     private ENetMultiplayerPeer? _peer;
     private readonly Dictionary<long, byte> _inputs = new();
     private bool _inMatch;
 
-    /// <summary>Lobby slots in player order: peer id, or 0 for a bot. Host is 1.</summary>
     public List<long> Slots { get; } = new();
+    public List<CharacterGender> Genders { get; } = new();
+    public MapCombination LobbyCombination { get; set; } = MapCombination.Random;
+    public int ActivePort { get; private set; } = 7777;
 
-    /// <summary>True while hosting.</summary>
     public bool IsHost { get; private set; }
-
-    /// <summary>True while hosting or connected/connecting as a client.</summary>
     public bool IsOnline => _peer is not null;
-
-    /// <summary>This peer's id (1 on the host).</summary>
     public long LocalId => IsOnline ? Multiplayer.GetUniqueId() : 1;
 
-    /// <summary>Lobby changed (host: after any change; client: when the host broadcasts).</summary>
     public event Action? LobbyChanged;
-
-    /// <summary>Connection could not be made, or was refused.</summary>
     public event Action<string>? Failed;
-
-    /// <summary>The host started a match with these slots.</summary>
-    public event Action<long[]>? MatchStarted;
-
-    /// <summary>Client: a snapshot arrived.</summary>
+    public event Action<long[], CharacterGender[], MapCombination, int>? MatchStarted;
     public event Action<byte[]>? SnapshotReceived;
-
-    /// <summary>Host: a client left during a match (its peer id).</summary>
+    public event Action<CoreEvent[]>? EventsReceived;
     public event Action<long>? PeerLeft;
-
-    /// <summary>Client: the host went away.</summary>
     public event Action? HostLost;
 
-    /// <summary>Open a server on <paramref name="port"/>.</summary>
-    public Error Host(int port)
+    public Error Host(int port, CharacterGender hostGender, MapCombination combo)
     {
         Leave();
         var peer = new ENetMultiplayerPeer();
         Error err = peer.CreateServer(port, MaxPlayers - 1);
         if (err != Error.Ok) return err;
         Attach(peer);
+        ActivePort = port;
         IsHost = true;
+        LobbyCombination = combo;
         Slots.Clear();
+        Genders.Clear();
         Slots.Add(1);
+        Genders.Add(hostGender);
         LobbyChanged?.Invoke();
         return Error.Ok;
     }
 
-    /// <summary>Connect to a host.</summary>
-    public Error Join(string address, int port)
+    public Error Join(string address, int port, CharacterGender localGender)
     {
         Leave();
         var peer = new ENetMultiplayerPeer();
-        Error err = peer.CreateClient(address, port);
+        Error err = peer.CreateClient(address.Trim(), port);
         if (err != Error.Ok) return err;
         Attach(peer);
+        ActivePort = port;
         IsHost = false;
+        _pendingJoinGender = localGender;
         return Error.Ok;
     }
 
-    /// <summary>Close the connection and forget the lobby.</summary>
+    private CharacterGender _pendingJoinGender;
+
     public void Leave()
     {
         if (_peer is not null)
         {
             Multiplayer.PeerConnected -= OnPeerConnected;
             Multiplayer.PeerDisconnected -= OnPeerDisconnected;
+            Multiplayer.ConnectedToServer -= OnConnectedToServer;
             Multiplayer.ConnectionFailed -= OnConnectionFailed;
             Multiplayer.ServerDisconnected -= OnServerDisconnected;
             _peer.Close();
@@ -95,50 +89,79 @@ public partial class NetSession : Node
         IsHost = false;
         _inMatch = false;
         Slots.Clear();
+        Genders.Clear();
         _inputs.Clear();
     }
 
-    /// <summary>Host: add a bot slot if there is room.</summary>
     public void AddBot()
     {
         if (!IsHost || _inMatch || Slots.Count >= MaxPlayers) return;
         Slots.Add(0);
+        Genders.Add((Slots.Count % 2 == 0) ? CharacterGender.Female : CharacterGender.Male);
         BroadcastLobby();
     }
 
-    /// <summary>Host: remove the last bot slot.</summary>
     public void RemoveBot()
     {
         if (!IsHost || _inMatch) return;
         int i = Slots.LastIndexOf(0);
         if (i < 0) return;
         Slots.RemoveAt(i);
+        Genders.RemoveAt(i);
         BroadcastLobby();
     }
 
-    /// <summary>Host: start (or restart) a match for everyone.</summary>
-    public void StartMatch()
+    public void ToggleLocalGender()
     {
-        if (!IsHost || Slots.Count < 2) return;
-        Rpc(MethodName.ReceiveStart, Slots.ToArray());
+        if (IsHost)
+        {
+            if (Genders.Count > 0)
+            {
+                Genders[0] = Genders[0] == CharacterGender.Male ? CharacterGender.Female : CharacterGender.Male;
+                BroadcastLobby();
+            }
+        }
+        else if (IsOnline)
+        {
+            RpcId(1, MethodName.RequestToggleGender);
+        }
     }
 
-    /// <summary>Host: back to the lobby state after a match.</summary>
+    public void SetCombination(MapCombination combo)
+    {
+        if (!IsHost || _inMatch) return;
+        LobbyCombination = combo;
+        BroadcastLobby();
+    }
+
+    public void StartMatch(int seed)
+    {
+        if (!IsHost || Slots.Count < 2) return;
+        Rpc(MethodName.ReceiveStart,
+            Slots.ToArray(),
+            Genders.Select(g => (byte)g).ToArray(),
+            (byte)LobbyCombination,
+            seed,
+            LevelData.CurrentCatalogVersion);
+    }
+
     public void EndMatch() => _inMatch = false;
 
-    /// <summary>Client: send this tick's keys to the host.</summary>
     public void SendInput(byte keys)
     {
         if (IsOnline && !IsHost) RpcId(1, MethodName.ReceiveInput, keys);
     }
 
-    /// <summary>Host: last keys received from a peer (0 if none).</summary>
     public byte InputOf(long peerId) => _inputs.TryGetValue(peerId, out byte b) ? b : (byte)0;
 
-    /// <summary>Host: broadcast a snapshot to every client.</summary>
     public void SendSnapshot(byte[] data)
     {
         if (IsHost && Multiplayer.GetPeers().Length > 0) Rpc(MethodName.ReceiveSnapshot, data);
+    }
+
+    public void SendEvents(byte[] data)
+    {
+        if (IsHost && Multiplayer.GetPeers().Length > 0) Rpc(MethodName.ReceiveEvents, data);
     }
 
     private void Attach(ENetMultiplayerPeer peer)
@@ -147,8 +170,14 @@ public partial class NetSession : Node
         Multiplayer.MultiplayerPeer = peer;
         Multiplayer.PeerConnected += OnPeerConnected;
         Multiplayer.PeerDisconnected += OnPeerDisconnected;
+        Multiplayer.ConnectedToServer += OnConnectedToServer;
         Multiplayer.ConnectionFailed += OnConnectionFailed;
         Multiplayer.ServerDisconnected += OnServerDisconnected;
+    }
+
+    private void OnConnectedToServer()
+    {
+        RpcId(1, MethodName.RegisterClientGender, (byte)_pendingJoinGender);
     }
 
     private void OnPeerConnected(long id)
@@ -160,6 +189,7 @@ public partial class NetSession : Node
             return;
         }
         Slots.Add(id);
+        Genders.Add(CharacterGender.Female);
         BroadcastLobby();
     }
 
@@ -168,7 +198,12 @@ public partial class NetSession : Node
         if (!IsHost) return;
         _inputs.Remove(id);
         if (_inMatch) { PeerLeft?.Invoke(id); return; }
-        Slots.Remove(id);
+        int idx = Slots.IndexOf(id);
+        if (idx >= 0)
+        {
+            Slots.RemoveAt(idx);
+            Genders.RemoveAt(idx);
+        }
         BroadcastLobby();
     }
 
@@ -187,24 +222,66 @@ public partial class NetSession : Node
     private void BroadcastLobby()
     {
         LobbyChanged?.Invoke();
-        if (Multiplayer.GetPeers().Length > 0) Rpc(MethodName.ReceiveLobby, Slots.ToArray());
+        if (Multiplayer.GetPeers().Length > 0)
+            Rpc(MethodName.ReceiveLobby, Slots.ToArray(), Genders.Select(g => (byte)g).ToArray(), (byte)LobbyCombination);
+    }
+
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void RegisterClientGender(byte gender)
+    {
+        if (!IsHost) return;
+        long sender = Multiplayer.GetRemoteSenderId();
+        int idx = Slots.IndexOf(sender);
+        if (idx >= 0)
+        {
+            Genders[idx] = gender == (byte)CharacterGender.Female ? CharacterGender.Female : CharacterGender.Male;
+            BroadcastLobby();
+        }
+    }
+
+    [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void RequestToggleGender()
+    {
+        if (!IsHost) return;
+        long sender = Multiplayer.GetRemoteSenderId();
+        int idx = Slots.IndexOf(sender);
+        if (idx >= 0)
+        {
+            Genders[idx] = Genders[idx] == CharacterGender.Male ? CharacterGender.Female : CharacterGender.Male;
+            BroadcastLobby();
+        }
     }
 
     [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void ReceiveLobby(long[] slots)
+    private void ReceiveLobby(long[] slots, byte[] genders, byte combo)
     {
         Slots.Clear();
         Slots.AddRange(slots);
+        Genders.Clear();
+        foreach (byte g in genders) Genders.Add((CharacterGender)g);
+        LobbyCombination = (MapCombination)combo;
         LobbyChanged?.Invoke();
     }
 
     [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void ReceiveStart(long[] slots)
+    private void ReceiveStart(long[] slots, byte[] genders, byte combo, int seed, string catalogVersion)
     {
+        if (catalogVersion != LevelData.CurrentCatalogVersion)
+        {
+            Leave();
+            Failed?.Invoke($"Sai phiên bản catalog bản đồ ({catalogVersion} != {LevelData.CurrentCatalogVersion}).");
+            return;
+        }
         _inMatch = true;
         _inputs.Clear();
-        if (!IsHost) { Slots.Clear(); Slots.AddRange(slots); }
-        MatchStarted?.Invoke(slots.ToArray());
+        var gArr = genders.Select(b => (CharacterGender)b).ToArray();
+        if (!IsHost)
+        {
+            Slots.Clear(); Slots.AddRange(slots);
+            Genders.Clear(); Genders.AddRange(gArr);
+            LobbyCombination = (MapCombination)combo;
+        }
+        MatchStarted?.Invoke(slots.ToArray(), gArr, (MapCombination)combo, seed);
     }
 
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered, TransferChannel = 1)]
@@ -217,4 +294,31 @@ public partial class NetSession : Node
 
     [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered, TransferChannel = 2)]
     private void ReceiveSnapshot(byte[] data) => SnapshotReceived?.Invoke(data);
+
+    [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable, TransferChannel = 3)]
+    private void ReceiveEvents(byte[] data)
+    {
+        try { EventsReceived?.Invoke(MatchSnapshot.DeserializeEvents(data)); }
+        catch { /* ignore malformed batch */ }
+    }
+
+    public static string GetLocalIpsText()
+    {
+        var list = new List<string>();
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ua.Address)) continue;
+                    string ip = ua.Address.ToString();
+                    if (!ip.StartsWith("169.254.") && !list.Contains(ip)) list.Add(ip);
+                }
+            }
+        }
+        catch { /* fallback */ }
+        return list.Count > 0 ? string.Join(" | ", list) : "127.0.0.1";
+    }
 }
