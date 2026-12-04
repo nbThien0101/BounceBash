@@ -11,15 +11,9 @@ config_version=5
 [application]
 
 config/name="Bounce Bash"
-config/description="The Adventure to the Forbidden Temple - 2D Precision Platformer Arcade/Competitive"
-run/main_scene="res://Scenes/Main.tscn"
+config/description="Bounce Bash — The Adventure to the Forbidden Temple"
+run/main_scene="res://src/Scenes/Main.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
-config/icon="res://Assets/Sprites/Props/elixir.png"
-
-[autoload]
-
-GameSession="*res://Scripts/Core/GameSession.cs"
-NetworkManager="*res://Scripts/Net/NetworkManager.cs"
 
 [display]
 
@@ -27,22 +21,12 @@ window/size/viewport_width=640
 window/size/viewport_height=360
 window/size/window_width_override=1280
 window/size/window_height_override=720
-window/stretch/mode="canvas_items"
-window/stretch/aspect="keep"
-window/stretch/scale_mode="integer"
+window/stretch/mode="viewport"
 
 [dotnet]
 
 project/assembly_name="BounceBash"
 
-[physics]
-
-common/physics_ticks_per_second=60
-2d/default_gravity=925.7
-
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0
-environment/defaults/default_clear_color=Color(0.0666667, 0.0980392, 0.14902, 1)
-2d/snap/snap_2d_transforms_to_pixel=true
-2d/snap/snap_2d_vertices_to_pixel=true

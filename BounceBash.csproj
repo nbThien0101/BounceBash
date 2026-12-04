@@ -5,4 +5,11 @@
     <Nullable>enable</Nullable>
     <RootNamespace>BounceBash</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Game code lives in src/. Tests are a separate project (tests/unit). -->
+    <Compile Remove="tests/**" />
+    <Compile Remove="studio-tests/**" />
+    <Compile Remove=".claude/**" />
+    <Compile Remove="prototypes/**" />
+  </ItemGroup>
 </Project>

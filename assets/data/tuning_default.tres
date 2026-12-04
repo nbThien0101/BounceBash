@@ -1,0 +1,41 @@
+[gd_resource type="Resource" script_class="TuningConfig" format=3]
+
+[ext_resource type="Script" path="res://src/Game/TuningConfig.cs" id="1_tuning"]
+
+[resource]
+script = ExtResource("1_tuning")
+WalkSpeed = 95.0
+Gravity = 925.71
+MaxFallSpeed = 600.0
+GroundDeceleration = 900.0
+SlickDeceleration = 150.0
+LandingRecovery = 0.05
+FacingEpsilon = 8.0
+ChargeUpTime = 0.6
+ChargeDownTime = 0.6
+JumpVerticalMin = 145.0
+JumpVerticalMax = 524.57
+JumpHorizontalSpeed = 210.0
+JumpHorizontalCap = 300.0
+JumpHorizontalMinDir = 60.0
+RestitutionWall = 0.72
+RestitutionCeiling = 0.45
+RestitutionPlayer = 0.88
+MinWallBounce = 65.0
+SoloScrollSpeed = 16.0
+RespawnMargin = 48.0
+RespawnDelay = 0.0
+MaxHp = 3
+GhostDuration = 1.0
+LghStableTime = 0.05
+ColliderWidth = 14.0
+ColliderHeight = 26.0
+CameraLeaderAnchor = 0.6
+CameraSmoothing = 8.0
+GoalHoldTime = 10.0
+StalemateDelay = 0.5
+StalemateProtection = 0.2
+SeparationImpulse = 160.0
+LanPort = 7777
+BotReactionTime = 0.25
+BotChargeJitterTicks = 1

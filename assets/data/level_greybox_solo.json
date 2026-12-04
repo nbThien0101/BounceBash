@@ -1,0 +1,28 @@
+{
+  "id": "greybox_solo",
+  "tile_size": 16,
+  "width_tiles": 40,
+  "height_tiles": 80,
+  "spawn": { "x": 4, "y": 78 },
+  "goal": { "x": 31, "y": 8, "w": 4, "h": 4 },
+  "platforms": [
+    { "x": 0, "y": 78, "w": 40, "h": 2, "kind": "ground" },
+    { "x": 0, "y": 0, "w": 1, "h": 78, "kind": "W", "respawn": false },
+    { "x": 39, "y": 0, "w": 1, "h": 78, "kind": "W", "respawn": false },
+    { "x": 1, "y": 0, "w": 38, "h": 1, "kind": "C", "respawn": false },
+
+    { "x": 14, "y": 72, "w": 8, "kind": "S" },
+    { "x": 26, "y": 66, "w": 8, "kind": "S" },
+    { "x": 2, "y": 63, "w": 6, "kind": "F" },
+    { "x": 12, "y": 60, "w": 8, "kind": "S" },
+    { "x": 24, "y": 54, "w": 10, "kind": "S", "surface": "slick" },
+    { "x": 8, "y": 48, "w": 10, "kind": "R" },
+    { "x": 20, "y": 42, "w": 7, "kind": "S" },
+    { "x": 2, "y": 39, "w": 6, "kind": "F" },
+    { "x": 30, "y": 36, "w": 7, "kind": "S" },
+    { "x": 16, "y": 30, "w": 8, "kind": "S" },
+    { "x": 4, "y": 24, "w": 9, "kind": "S" },
+    { "x": 18, "y": 18, "w": 6, "kind": "S", "surface": "slick" },
+    { "x": 28, "y": 12, "w": 9, "kind": "R" }
+  ]
+}
