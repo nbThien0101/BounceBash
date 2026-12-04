@@ -75,11 +75,12 @@ public partial class AudioManager : Node
             if (!ResourceLoader.Exists(path)) continue;
             var stream = GD.Load<AudioStream>(path);
             if (stream is null) continue;
-            if (key.StartsWith("bgm_") && stream is AudioStreamWav wav)
+            if (key.StartsWith("bgm_") && stream is AudioStreamWav wav && wav.LoopMode == AudioStreamWav.LoopModeEnum.Disabled)
             {
                 wav.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
                 wav.LoopBegin = 0;
-                wav.LoopEnd = wav.Data.Length / 2;
+                if (wav.Format == AudioStreamWav.FormatEnum.Format16Bits)
+                    wav.LoopEnd = wav.Data.Length / (wav.Stereo ? 4 : 2);
             }
             _streams[key] = stream;
         }

@@ -28,24 +28,24 @@ public sealed class TileRect
     public int H { get; set; }
 }
 
-/// <summary>One solid or interactive block of the level.</summary>
+/// <summary>One solid or interactive block of the level (supports sub-tile pixel coordinates).</summary>
 public sealed class PlatformData
 {
-    /// <summary>Left tile.</summary>
-    public int X { get; set; }
-    /// <summary>Top tile (the standing surface).</summary>
-    public int Y { get; set; }
-    /// <summary>Width in tiles.</summary>
-    public int W { get; set; }
-    /// <summary>Height in tiles.</summary>
-    public int H { get; set; } = 1;
+    /// <summary>Left edge in tile units (may be fractional for pixel-exact OPP blocks).</summary>
+    public float X { get; set; }
+    /// <summary>Top edge in tile units (the standing surface).</summary>
+    public float Y { get; set; }
+    /// <summary>Width in tile units.</summary>
+    public float W { get; set; }
+    /// <summary>Height in tile units.</summary>
+    public float H { get; set; } = 1f;
     /// <summary>Map legend kind: S, R, F, W, C, T (collapsing trap), ground.</summary>
     public string Kind { get; set; } = "S";
     /// <summary>Surface modifier.</summary>
     public SurfaceKind Surface { get; set; } = SurfaceKind.Normal;
     /// <summary>Whether the top of this block is a respawn candidate.</summary>
     public bool Respawn { get; set; } = true;
-    /// <summary>Optional authoring label (e.g. "S1", "F_L", "T").</summary>
+    /// <summary>Optional authoring label (e.g. "S1", "F_L", "T", "EXIT").</summary>
     public string? Tag { get; set; }
 }
 
@@ -84,6 +84,10 @@ public sealed class SectorMetaData
     public string DisplayTitle { get; set; } = "";
     /// <summary>Visual theme of the sector.</summary>
     public SectorTheme Theme { get; set; }
+    /// <summary>Adjacent lower sector theme for seamless biome blending (null for bottom Sector 0).</summary>
+    public SectorTheme? PreviousTheme { get; set; }
+    /// <summary>Adjacent upper sector theme for seamless biome blending (null for top Sector 2).</summary>
+    public SectorTheme? NextTheme { get; set; }
     /// <summary>Top tile Y of this sector inside the full tower.</summary>
     public int TopTileY { get; set; }
     /// <summary>Height of this sector in tiles (GDD canonical = 80 tiles = 1280 px).</summary>
@@ -98,7 +102,7 @@ public sealed class SectorMetaData
 public sealed class LevelData
 {
     /// <summary>Catalog format identifier verified across host and LAN clients.</summary>
-    public const string CurrentCatalogVersion = "v1.0.1-modular-3840";
+    public const string CurrentCatalogVersion = "v1.0.1-opp-seamless-3840";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -166,7 +170,7 @@ public sealed class LevelData
         {
             if (p.W <= 0 || p.H <= 0)
                 throw new FormatException($"Platform at ({p.X},{p.Y}) has non-positive size.");
-            if (p.X < 0 || p.Y < 0 || p.X + p.W > WidthTiles || p.Y + p.H > HeightTiles)
+            if (p.X < 0f || p.Y < 0f || p.X + p.W > WidthTiles + 1e-3f || p.Y + p.H > HeightTiles + 1e-3f)
                 throw new FormatException($"Platform at ({p.X},{p.Y}) is outside the map.");
         }
         if (Goal.W <= 0 || Goal.H <= 0) throw new FormatException("Goal area must have a size.");

@@ -7,30 +7,29 @@
 
 ## 1. Thiết kế Map Đền (`Đền0` — Sector 3) · `M-T`
 
-### 1.1. Nguyên tắc & Kiến trúc đối xứng hai cánh (bám Hình 1.4-04 GDD v1.0.1)
-- **Kích thước chuẩn module:** `640 × 720 px`, nối khớp trực tiếp với `Exit` Sector 2 (`X = 320, Y_prev = -700` → `Entry E` tại `X = 320, Y_local = -32`, chênh cao `ΔY = 52 px`).
-- **Tầng dưới (Lower Temple):** Cửa vào `E`, bệ đỡ rơi `F_BOT`, hai cánh đối xứng `S1_L/S1_R → S2_L/S2_R` tách bởi cột nảy trung tâm `W_MID`, kèm nhánh phụ lệch tuyến `I_L` (Direction Lock) sát tường trái.
-- **Sảnh trung tâm (`R`):** Bệ nghỉ & phân luồng rộng (`132 px`), đặt ứng viên `Kinetic Nullifier`.
+### 1.1. Nguyên tắc & Kiến trúc đối xứng hai cánh + Cổng Đền Thống Nhất (bám Hình 1.4-04 GDD v1.0.1)
+- **Kích thước chuẩn module:** `640 × 720 px`, áp dụng **Kiến trúc Seam Thống Nhất (Unified Seam Architecture)**: bỏ hoàn toàn bệ `Exit` chồng đôi ở `-700` của Sector 2 và bỏ bệ `F_BOT` chắn đầu, cho bước áp đỉnh lệch tâm của Sector 2 (`y_local = -648`) bật thẳng lên **Thềm Cổng Đền Cổ `E`** (`X = 320, Y_local = -18, w = 184 px`, `ΔY = 90 px`) với vòm cổng chạm khắc OPP (`tile_temple.png`) + 2 đèn đuốc vàng thoáng hoàn toàn phía trên.
+- **Tầng dưới (Lower Temple):** Thềm cổng `E`, hai cánh đối xứng rộng rãi `S1_L/S1_R → S2_L/S2_R` tách bởi cột nảy trung tâm `W_MID` có dây leo OPP, kèm nhánh phụ lệch tuyến `I_L` (`52, -234`, Direction Lock) cao thoáng khỏi cung nhảy cất cánh.
+- **Sảnh trung tâm (`R`):** Bệ nghỉ & phân luồng rộng (`132 px`) có đèn lồng vàng hai bên, đặt ứng viên `Kinetic Nullifier`.
 - **Đấu trường đỉnh Đền (Upper Arena — 100% nằm gọn trong khung `Roof Cap` `Y_local ∈ [-720, -360]`):**
-  - Hai bệ đỡ rơi **`F_L` & `F_R`** ở `Y_local = -412` (cao hơn mép đáy camera `52 px > RespawnSafeMarginBottom = 48 px`), hứng người chơi bị húc khỏi `GoalZone` / `S4` / `S3` và mở đường quay lại `F → S3 → S4 → G`.
+  - Hai bệ đỡ rơi **`F_L` & `F_R`** ở `Y_local = -410` (cao hơn mép đáy camera `50 px > RespawnSafeMarginBottom = 48 px`), hứng người chơi bị húc khỏi `GoalZone` / `S4` / `S3` và mở đường quay lại `F → S3 → S4 → G`.
   - Hai vách nảy biên **`W_L` & `W_R`** hỗ trợ cú bật tường lên `S4`/`G`.
   - Đà trần trung tâm **`C`** chặn nhảy thẳng từ sảnh `R` lên `G`, ép người chơi vòng hai cánh.
-  - **Bệ sập `T` (`CollapsingPlatform`)** đặt tại rìa trái ngoài (`x = 78, y = -492`) làm đường tắt rủi ro — **không bao giờ khóa đồng thời cả hai đường vào `GoalZone`**, không trừ HP trực tiếp, không đăng ký làm bệ respawn (`Ready → Triggered 1.5s → Collapsed 4.0s → Restoring 0.5s [hoãn nếu chồng collider] → Ready`).
-  - **Bề mặt trơn nhẹ `L` (`LowFrictionL`)** trên `S4_L` & `S4_R` (viền sáng cyan-vàng dễ nhận diện) tăng yêu cầu kiểm soát đà trước khi nhảy vào `GoalZone`.
-  - **Đài bảo vật `G` (`GoalZone`)** rộng `156 px` tại `Y_local = -594`, mở cả hai mép trái/phải để đối kháng húc văng, đặt hoàn toàn bên dưới thanh Top HUD `42 px` (`Y_local = -720..-678`) và xà đỉnh `ROOF_CAP` (`-676..-662`).
+  - **Bệ sập `T` (`CollapsingPlatform`)** vẽ bằng phiến đất nung nứt OPP (Row 4 `opp_platform_kits.png`), đặt tại rìa trái ngoài (`x = 78, y = -492`) làm đường tắt rủi ro — **không bao giờ khóa đồng thời cả hai đường vào `GoalZone`**, không trừ HP trực tiếp, không đăng ký làm bệ respawn (`Ready → Triggered 1.5s → Collapsed 4.0s → Restoring 0.5s [hoãn nếu chồng collider] → Ready`).
+  - **Bề mặt trơn nhẹ `L` (`LowFrictionL`)** trên `S4_L` & `S4_R` (đá băng xanh dương OPP viền sáng cyan dễ nhận diện) tăng yêu cầu kiểm soát đà trước khi nhảy vào `GoalZone`.
+  - **Đài bảo vật `G` (`GoalZone`)** rộng `156 px` tại `Y_local = -594`, viền vàng hoàng kim, mở cả hai mép trái/phải để đối kháng húc văng, đặt hoàn toàn bên dưới thanh Top HUD `42 px` (`Y_local = -720..-678`) và xà đỉnh `ROOF_CAP` (`-676..-662`).
 
 ### 1.2. Bảng tọa độ Entry / Exit / Platforms / Traps / Anchors (`Sector 3: baseY = -1440`)
 
 | Ký hiệu | Loại | Tâm X (px) | Đỉnh Y_local (px) | Rộng × Cao (px) | Tính chất / Ghi chú |
 |---|---|---:|---:|---:|---|
-| `E` | Entry | 320 | -32 | 160 × 16 | Cửa nối chuẩn từ Exit Sector 2 (`ΔY = 52 px`), Respawn hợp lệ |
-| `F_BOT` | Recovery `F` | 320 | -84 | 84 × 14 | Bệ đỡ hụt tầng dưới (thu gọn để không cản cú nhảy từ mép `E`) |
-| `S1_L` / `S1_R` | Climb `S` | 132 / 508 | -122 | 104 × 16 | Bậc leo cánh dưới đối xứng |
-| `I_L` | Off-route Item | 56 | -206 | 48 × 14 | Nhánh phụ lấy `DirectionLock` (`x=56, y=-228`), tách khỏi cung nhảy `S1→S2` |
-| `W_MID` | Bounce Wall `W` | 320 | -290 | 26 × 138 | Cột nảy chia đôi hai cánh tầng dưới |
-| `S2_L` / `S2_R` | Climb `S` | 212 / 428 | -214 | 88 × 16 | Không chồng ngang với `R` (zero head-bonk) |
-| `R` | Sanctuary `R` | 320 | -314 | 132 × 16 | Sảnh nghỉ & phân luồng + ứng viên `KineticNullifier` (`320, -338`) |
-| `F_L` / `F_R` | Recovery `F` | 122 / 518 | -412 | 120 × 16 | Hứng rơi từ `G`/`S4`/`S3`, nằm trong `Roof Cap` safe margin (`52 px`) + ứng viên `Recovery` (`558, -434`) |
+| `E` | Entry (Cổng Đền) | 320 | -18 | 184 × 18 | Thềm Cổng Đền thống nhất nối trực tiếp từ bước áp đỉnh Sector 2 (`ΔY = 90 px`), thoáng đầu hoàn toàn |
+| `S1_L` / `S1_R` | Climb `S` | 114 / 526 | -114 | 112 × 16 | Bậc leo cánh dưới đối xứng, thoáng mép cất cánh |
+| `I_L` | Off-route Item | 52 | -234 | 44 × 14 | Nhánh phụ lấy `DirectionLock` (`x=52, y=-256`), nằm cao hoàn toàn khỏi cung nhảy `S1→S2` |
+| `W_MID` | Bounce Wall `W` | 320 | -288 | 26 × 140 | Cột đá Đền nảy trung tâm có dây leo OPP chia đôi 2 cánh |
+| `S2_L` / `S2_R` | Climb `S` | 206 / 434 | -212 | 92 × 16 | Không chồng ngang với `S1` và `R` (zero corner-clip & zero head-bonk) |
+| `R` | Sanctuary `R` | 320 | -310 | 132 × 16 | Sảnh nghỉ & phân luồng + ứng viên `KineticNullifier` (`320, -334`) |
+| `F_L` / `F_R` | Recovery `F` | 122 / 518 | -410 | 120 × 16 | Hứng rơi từ `G`/`S4`/`S3`, nằm trong `Roof Cap` safe margin (`50 px`) + ứng viên `Recovery` (`558, -432`) |
 | `W_L` / `W_R` | Bounce Wall `W` | 52 / 588 | -608 | 20 × 148 | Vách nảy biên tầng đỉnh |
 | `S3_L` / `S3_R` | Climb `S` | 232 / 408 | -474 | 84 × 16 | Bậc hồi phục chính từ `F_L`/`F_R` quay lại đỉnh |
 | `T` | Trap (Bệ sập) | 78 | -492 | 44 × 14 | Đường tắt rìa trái; chu kỳ `1.5s / 4.0s / 0.5s`; không đăng ký respawn |
@@ -40,30 +39,33 @@
 | `ROOF_CAP` | Roof Cap Limit | 320 | -676 (Cap `-720`) | 576 × 14 | Khóa camera ở `TopEdgeY = -2160`, giữ trọn `G`, `S4`, `S3`, `F_L/F_R` |
 
 ### 1.3. Directed Bot Navigation Graph (`Đền0` — ASS2 §8 TV3)
-- **Nodes (14):** `S2_ENTRY`, `S2_F_BOT`, `S2_S1_L`, `S2_S1_R`, `S2_S2_L`, `S2_S2_R`, `S2_R`, `S2_F_L`, `S2_F_R`, `S2_S3_L`, `S2_S3_R`, `S2_S4_L`, `S2_S4_R`, `S2_GOAL`.
+- **Nodes (13):** `S2_ENTRY`, `S2_S1_L`, `S2_S1_R`, `S2_S2_L`, `S2_S2_R`, `S2_R`, `S2_F_L`, `S2_F_R`, `S2_S3_L`, `S2_S3_R`, `S2_S4_L`, `S2_S4_R`, `S2_GOAL`.
 - **Tuyến leo chính (2 cánh đối xứng):** `ENTRY → S1 → S2 → R → F → S3 → S4 → GOAL`.
 - **Tuyến quay lại sau tranh chấp (`RecoveryReturn`):** `F_L → S3_L → S4_L → GOAL` và `F_R → S3_R → S4_R → GOAL` (bot chạy `BotController` FSM + A*, chỉ xuất input hợp lệ vào `PlayerController`, không teleport).
 
 ---
 
-## 2. Báo cáo Kiểm thử GoalZone, Roof Cap & Vật lý Đền (`M-T-QA`)
+## 2. Báo cáo Kiểm thử Toàn diện (`M-T-QA` + TV1/TV2 + Seam 3-Sector)
 
 Scene kiểm thử tự động: `Scenes/TempleQaTest.tscn` (`Scripts/QA/TempleQaSuite.cs`), chạy trên **Godot 4.7.2 Mono** thật (`--headless`).
 
-### Kết quả kiểm chứng: **29 / 29 PASS (0 FAIL)**
+### Kết quả kiểm chứng: **39 / 39 PASS (0 FAIL)**
 | Nhóm test | Hạng mục kiểm chứng | Kết quả |
 |---|---|---|
-| **T1 (Roof Cap & HUD)** | Solo auto-scroll dừng tại Roof Cap (`Top=-2160, Bottom=-1800`); hộp GoalZone (`Top=-2090`) nằm dưới Top HUD `42px` (`-2118`); `F_L/F_R` (`-1852`) nằm trong safe margin (`≤ -1848`); toàn bộ `G, S4, S3, F` nằm gọn trong khung cuối. | **4/4 PASS** |
+| **T1 (Roof Cap & HUD)** | Solo auto-scroll dừng tại Roof Cap (`Top=-2160, Bottom=-1800`); hộp GoalZone (`Top=-2090`) nằm dưới Top HUD `42px` (`-2118`); `F_L/F_R` (`-1850`) nằm trong safe margin (`≤ -1848`); toàn bộ `G, S4, S3, F` nằm gọn trong khung cuối. | **4/4 PASS** |
 | **T2 (GoalZone 2–4 vị trí)** | Solo chạm Elixir thắng ngay (D-05); Default bắt đầu `10.0s` (D-01); 1 người giữ đếm lùi `10s→7s`; 2 người & 4 người vào kích hoạt `CONTESTED` tạm dừng bảo toàn đúng `7.0s`; đối thủ rời vùng tiếp tục đếm `7s→5s`; húc người giữ ra khỏi vùng đặt lại `10.0s`; giữ đủ `10.0s` thắng. | **8/8 PASS** |
 | **T3 (Bệ sập `T`)** | Đứng lên chuyển `Triggered`; rời bệ vẫn đếm chung `1.5s → Collapsed`; sau `4.0s → Restoring`; có collider chồng lên → hoãn bật collider; khi hết chồng → `Ready`. | **6/6 PASS** |
 | **T4 (Charge & Lock D-08/09)** | Tích lực tuần hoàn `Min→Max→Min` (`0.6s/0.6s`, không plateau); nhả Jump khi không giữ A/D → hủy nhảy (không nhảy thẳng); nhả Jump về hướng bị Direction Lock → hủy nhảy (không tự đảo hướng). | **4/4 PASS** |
-| **T5 (Bot & Đường leo Đền)** | Bot di chuyển thuần vật lý (`maxStep = 7.88 px/tick`, không teleport); Bot tự leo tuyến hồi phục cánh Trái `F_L→S3_L→S4_L→G` và kích hoạt `CONTESTED`; tự leo cánh Phải `F_R→S3_R→S4_R→G`; tự leo trọn vẹn toàn Đền `E→G`. | **4/4 PASS** |
+| **T5 (Bot & Đường leo Đền)** | Bot di chuyển thuần vật lý (`maxStep = 8.03 px/tick`, không teleport); Bot tự leo tuyến hồi phục cánh Trái `F_L→S3_L→S4_L→G` và kích hoạt `CONTESTED`; tự leo cánh Phải `F_R→S3_R→S4_R→G`; tự leo trọn vẹn toàn Đền `E→G`. | **4/4 PASS** |
 | **T6 (Respawn & Camera)** | Rơi mép dưới trừ 1 lượt & hồi sinh ngay `0s` (D-07); bật `Ghost 1.0s`, mất `KineticNullifier`, giữ nguyên `DirectionLock`; Camera giữ High-water Mark không hạ xuống. | **3/3 PASS** |
+| **T7 (TV1 Rừng & Anti-Elevator)** | Bot leo trọn vẹn `Forest0`, `Forest1`; hồi sinh chống thang máy không bao giờ vượt Leader. | **3/3 PASS** |
+| **T8 (TV2 Núi Đá & Audio)** | Bot leo trọn vẹn `Mountain0`, `Mountain1` (kể cả bệ trơn `L`); 3 Audio Bus `Music/SFX/Voice`; BGM chuyển mượt 4 mức; cooldown chống spam SFX. | **5/5 PASS** |
+| **T9 (Seam 3-Sector Liền Mạch)** | Bot leo xuyên suốt từ đáy Trại Xuất Phát qua cả 2 mối nối Sector lên tới GoalZone Đền Cổ cho cả **Tổ hợp A** (`Forest0→Seam1→Mountain1→Seam2→Temple`) và **Tổ hợp B** (`Mountain0→Seam1→Forest1→Seam2→Temple`). | **2/2 PASS** |
 
-### Các lỗi thiết kế map thực tế đã phát hiện & xử lý trong QA
-1. **Cấn mép `S3 → S4`:** Trước khi chỉnh, `S3_L` và `S4_L` chồng ngang khiến người nhảy chạm cạnh phải `S4_L` và bị dội ngược. Đã tách tọa độ ngang (`S3_L [190..274]`, `S4_L [94..186]`) và mở rộng quãng trượt `LowFrictionL` trên `S4`.
-2. **Đụng đầu vào `T` và `I_L`:** Vị trí cũ của `T` và `I_L` nằm trong hình nón nhảy từ `F_L → S3_L` và `S1_L → S2_L`. Đã dịch `T` sát cánh ngoài trái (`x=78, y=-492`) và `I_L` sát tường trái (`x=56, y=-206`).
-3. **Đụng đầu vào `F_BOT` từ `E`:** Đã thu gọn `F_BOT` (`w=84`) để tạo khoảng cất cánh thoáng hai bên `E`.
+### Các lỗi thiết kế map & seam thực tế đã phát hiện & xử lý trong QA
+1. **Chồng đôi bệ ở ranh giới map (`Exit -700` đè sát dưới `Entry -32`) & cản đầu `F_BOT`:** Loại bỏ bệ `Exit` dư thừa ở `y=-700` và `F_BOT`; thay bằng bước áp đỉnh lệch tâm (`y=-648`) bật thẳng lên Thềm Cổng Thống Nhất (`X=320, y=-18`) kèm 12 dải chuyển sắc nền mượt.
+2. **Cấn góc cạnh `S1_L → S2_L` và `S2_L → R` tầng dưới Đền:** Tách ngang `S1_L/R` (`114/526, y=-114`), `S2_L/R` (`206/434, y=-212`), `R` (`320, y=-310`) tạo khoảng thoáng ≥ `13–17 px` khi bay lên.
+3. **Đụng đầu vào `T` và `I_L`:** Dịch `T` sát cánh ngoài trái (`x=78, y=-492`) và nâng `I_L` (`x=52, y=-234`) tách hoàn toàn khỏi quỹ đạo cất cánh.
 
 ---
 

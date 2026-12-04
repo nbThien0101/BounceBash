@@ -155,11 +155,12 @@ public sealed record MatchSnapshot(
         return new MatchSnapshot(tick, top, outcome, winner, reason, contested, sector, ps, traps, items);
     }
 
-    /// <summary>Serialize a batch of semantic events for reliable LAN delivery.</summary>
-    public static byte[] SerializeEvents(ReadOnlySpan<CoreEvent> events)
+    /// <summary>Serialize a batch of semantic events tagged with authoritative tick id for reliable deduplicated LAN delivery.</summary>
+    public static byte[] SerializeEvents(ReadOnlySpan<CoreEvent> events, int tick = 0)
     {
-        using var ms = new MemoryStream(4 + events.Length * 11);
+        using var ms = new MemoryStream(8 + events.Length * 11);
         using var w = new BinaryWriter(ms);
+        w.Write(tick);
         w.Write((ushort)events.Length);
         foreach (var e in events)
         {
@@ -173,10 +174,11 @@ public sealed record MatchSnapshot(
         return ms.ToArray();
     }
 
-    /// <summary>Deserialize a batch of semantic events.</summary>
-    public static CoreEvent[] DeserializeEvents(byte[] data)
+    /// <summary>Deserialize a batch of semantic events along with its simulation tick.</summary>
+    public static CoreEvent[] DeserializeEvents(byte[] data, out int tick)
     {
         using var r = new BinaryReader(new MemoryStream(data));
+        tick = r.ReadInt32();
         ushort count = r.ReadUInt16();
         if (count > 256) throw new InvalidDataException("Too many events in batch.");
         var list = new CoreEvent[count];
@@ -184,4 +186,7 @@ public sealed record MatchSnapshot(
             list[i] = new CoreEvent((CoreEventKind)r.ReadByte(), r.ReadSByte(), r.ReadSByte(), r.ReadInt32(), r.ReadSingle());
         return list;
     }
+
+    /// <summary>Deserialize a batch of semantic events (tick discarded).</summary>
+    public static CoreEvent[] DeserializeEvents(byte[] data) => DeserializeEvents(data, out _);
 }

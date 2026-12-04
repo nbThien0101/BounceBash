@@ -37,7 +37,7 @@ public static class LevelValidator
 
                 float fallAfterApex = MathF.Sqrt(2f * (maxRise - rise) / tuning.Gravity);
                 float reach = tuning.JumpHorizontalSpeed * (tApex + fallAfterApex);
-                float gapTiles = Math.Max(0, Math.Max(target.X - (from.X + from.W), from.X - (target.X + target.W)));
+                float gapTiles = MathF.Max(0f, MathF.Max(target.X - (from.X + from.W), from.X - (target.X + target.W)));
                 if (gapTiles * ts <= reach) { reachable = true; break; }
             }
 

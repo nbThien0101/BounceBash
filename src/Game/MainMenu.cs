@@ -59,12 +59,14 @@ public partial class MainMenu : Control
         sub.AddThemeFontSizeOverride("font_size", 8);
         AddChild(sub);
 
-        _panelMain = BuildMainPanel();
-        _panelSingle = BuildSinglePanel();
-        _panelMulti = BuildMultiPanel();
-        _panelLobby = BuildLobbyPanel();
-        _panelJoin = BuildJoinPanel();
-        _panelSettings = BuildSettingsPanel();
+        // Attach all 6 screen panels to live SceneTree BEFORE populating buttons/labels
+        // so theme font_size and StyleBox margins resolve cleanly on every control (a09b22b T10 fix).
+        _panelMain = new Control { Size = new Vector2(640f, 360f) };
+        _panelSingle = new Control { Size = new Vector2(640f, 360f) };
+        _panelMulti = new Control { Size = new Vector2(640f, 360f) };
+        _panelLobby = new Control { Size = new Vector2(640f, 360f) };
+        _panelJoin = new Control { Size = new Vector2(640f, 360f) };
+        _panelSettings = new Control { Size = new Vector2(640f, 360f) };
 
         AddChild(_panelMain);
         AddChild(_panelSingle);
@@ -72,6 +74,13 @@ public partial class MainMenu : Control
         AddChild(_panelLobby);
         AddChild(_panelJoin);
         AddChild(_panelSettings);
+
+        BuildMainPanel(_panelMain);
+        BuildSinglePanel(_panelSingle);
+        BuildMultiPanel(_panelMulti);
+        BuildLobbyPanel(_panelLobby);
+        BuildJoinPanel(_panelJoin);
+        BuildSettingsPanel(_panelSettings);
 
         _mainMsg = new Label
         {
@@ -119,6 +128,19 @@ public partial class MainMenu : Control
         else { _mainMsg.Text = msg; _mainMsg.Visible = true; ShowPanel(_panelMulti); }
     }
 
+    public void ShowScreenByKey(string key)
+    {
+        switch (key)
+        {
+            case "main": ShowPanel(_panelMain); break;
+            case "single": ShowPanel(_panelSingle); break;
+            case "multi": ShowPanel(_panelMulti); break;
+            case "lobby": ShowPanel(_panelLobby); break;
+            case "join": ShowPanel(_panelJoin); break;
+            case "settings": ShowPanel(_panelSettings); break;
+        }
+    }
+
     private void ShowPanel(Control target)
     {
         _panelMain.Visible = target == _panelMain;
@@ -131,76 +153,72 @@ public partial class MainMenu : Control
         if (target == _panelLobby) RefreshLobby();
     }
 
-    private Control BuildMainPanel()
+    private void BuildMainPanel(Control p)
     {
-        var p = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(p, "01 / MENU CHÍNH");
 
-        MakeBtn(p, "MỘT NGƯỜI\nSolo vượt đền · PvE đấu AI Bot", new(42f, 96f), new(305f, 44f), true).Pressed += () =>
+        MakeBtn(p, "MỘT NGƯỜI\nSolo vượt đền · PvE đấu AI Bot", new(42f, 96f), new(320f, 44f), true, 8).Pressed += () =>
         {
             _settings.Audio?.PlayUiCue();
             ShowPanel(_panelSingle);
         };
-        MakeBtn(p, "NHIỀU NGƯỜI\nPhòng LAN (2–4 người + Bot Fill)", new(42f, 148f), new(305f, 44f), false).Pressed += () =>
+        MakeBtn(p, "NHIỀU NGƯỜI\nPhòng LAN (2–4 người + Bot Fill)", new(42f, 148f), new(320f, 44f), false, 8).Pressed += () =>
         {
             _settings.Audio?.PlayUiCue();
             ShowPanel(_panelMulti);
         };
-        MakeBtn(p, "CÀI ĐẶT\nÂm thanh, độ sáng, nhân vật & điều khiển", new(42f, 200f), new(305f, 44f), false).Pressed += () =>
+        MakeBtn(p, "CÀI ĐẶT\nÂm thanh, độ sáng, nhân vật & điều khiển", new(42f, 200f), new(320f, 44f), false, 8).Pressed += () =>
         {
             _settings.Audio?.PlayUiCue();
             ShowPanel(_panelSettings);
         };
-        MakeBtn(p, "THOÁT TRÒ CHƠI", new(42f, 252f), new(180f, 32f), false).Pressed += () => GetTree().Quit();
+        MakeBtn(p, "THOÁT TRÒ CHƠI", new(42f, 252f), new(180f, 32f), false, 8).Pressed += () => GetTree().Quit();
 
         p.AddChild(new ColorRect { Color = new Color(0.04f, 0.07f, 0.12f, 0.80f), Position = new(42f, 322f), Size = new(556f, 22f) });
         var hint = new Label
         {
-            Text = "A/D: Di chuyển & Hướng  |  Giữ SPACE/W: Tích lực Min–Max–Min  |  Nhả Jump + A/D: Nhảy (Nhả A/D trước: Hủy)",
-            Position = new(48f, 327f),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            ClipText = true,
             Modulate = new Color("cbd5e1"),
         };
-        hint.AddThemeFontSizeOverride("font_size", 8);
         p.AddChild(hint);
-        return p;
+        hint.AddThemeFontSizeOverride("font_size", 8);
+        hint.Text = "A/D: Đi & Hướng  |  SPACE/W: Tích lực Min-Max-Min  |  Nhả + A/D: Nhảy  |  Nhả A/D: Hủy";
+        hint.Position = new(48f, 327f);
+        hint.Size = new(544f, 16f);
     }
 
-    private Control BuildSinglePanel()
+    private void BuildSinglePanel(Control p)
     {
-        var p = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(p, "01B / MỘT NGƯỜI");
 
-        MakeBtn(p, "SOLO — VƯỢT ĐỀN MỘT MÌNH\nCamera cuộn tới Roof Cap · Chạm Lọ Thuốc thắng", new(42f, 96f), new(340f, 46f), true).Pressed += () => SoloPressed?.Invoke();
+        MakeBtn(p, "SOLO — VƯỢT ĐỀN MỘT MÌNH\nCamera cuộn tới Roof Cap · Chạm Lọ Thuốc thắng", new(42f, 96f), new(348f, 46f), true, 8).Pressed += () => SoloPressed?.Invoke();
 
-        MakeBtn(p, "PVE VS BOT — ĐẤU VỚI AI CỤC BỘ\nGiữ Đích 10s (Tranh chấp tạm dừng · Hết mạng loại)", new(42f, 152f), new(268f, 46f), true).Pressed += () => PvePressed?.Invoke((int)_bots.Value);
+        MakeBtn(p, "PVE VS BOT — ĐẤU VỚI AI CỤC BỘ\nGiữ Đích 10s (Tranh chấp tạm dừng · Hết mạng loại)", new(42f, 152f), new(268f, 46f), true, 8).Pressed += () => PvePressed?.Invoke((int)_bots.Value);
         _bots = new SpinBox { MinValue = 1, MaxValue = 3, Value = 1, Prefix = "Bot:", Position = new(316f, 160f), Size = new(76f, 30f) };
         _bots.GetLineEdit().AddThemeFontSizeOverride("font_size", 10);
         p.AddChild(_bots);
 
-        MakeBtn(p, "QA ĐỀN0 & GOALZONE (3 NHÂN VẬT)\nThử ngay Đỉnh Đền: GoalZone 10s, Bệ sập T, Bề mặt trơn L", new(42f, 208f), new(340f, 44f), false).Pressed += () => TempleQaPressed?.Invoke();
-        MakeBtn(p, "← QUAY LẠI MENU CHÍNH", new(42f, 294f), new(190f, 32f), false).Pressed += () => ShowPanel(_panelMain);
-        return p;
+        MakeBtn(p, "[QA] ĐỀN0 & GOALZONE (3 NHÂN VẬT)\nThử ngay Đỉnh Đền: GoalZone 10s, Bệ sập T, Bề mặt trơn L", new(42f, 208f), new(348f, 44f), false, 8).Pressed += () => TempleQaPressed?.Invoke();
+        MakeBtn(p, "← QUAY LẠI MENU CHÍNH", new(42f, 294f), new(204f, 32f), false, 8).Pressed += () => ShowPanel(_panelMain);
     }
 
-    private Control BuildMultiPanel()
+    private void BuildMultiPanel(Control p)
     {
-        var p = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(p, "02 / NHIỀU NGƯỜI (LAN)");
 
-        MakeBtn(p, $"TẠO PHÒNG LAN (CỔNG {_port})\nChủ phòng (P1) · Hỗ trợ Bot Fill tới 4 slot", new(42f, 114f), new(320f, 48f), true).Pressed += () => HostPressed?.Invoke();
-        MakeBtn(p, "VÀO PHÒNG LAN\nNhập địa chỉ IP mạng nội bộ của Chủ phòng", new(42f, 174f), new(320f, 48f), false).Pressed += () =>
+        MakeBtn(p, $"TẠO PHÒNG LAN (CỔNG {_port})\nChủ phòng (P1) · Hỗ trợ Bot Fill tới 4 slot", new(42f, 114f), new(348f, 48f), true, 8).Pressed += () => HostPressed?.Invoke();
+        MakeBtn(p, "VÀO PHÒNG LAN\nNhập địa chỉ IP mạng nội bộ của Chủ phòng", new(42f, 174f), new(348f, 48f), false, 8).Pressed += () =>
         {
-            _ipInput.Text = ""; // Clear any IP so user sees format placeholder cleanly
+            _ipInput.Text = ""; // Clear any IP so user sees format placeholder cleanly (v0.1)
             _joinError.Visible = false;
             ShowPanel(_panelJoin);
         };
-        MakeBtn(p, "← QUAY LẠI MENU CHÍNH", new(42f, 260f), new(200f, 32f), false).Pressed += () => ShowPanel(_panelMain);
-        return p;
+        MakeBtn(p, "← QUAY LẠI MENU CHÍNH", new(42f, 260f), new(204f, 32f), false, 8).Pressed += () => ShowPanel(_panelMain);
     }
 
-    private Control BuildLobbyPanel()
+    private void BuildLobbyPanel(Control p)
     {
-        var p = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(p, "03 / PHÒNG CHỜ LAN");
 
         p.AddChild(new ColorRect { Color = new Color(0.07f, 0.11f, 0.17f, 0.90f), Position = new(38f, 86f), Size = new(340f, 162f) });
@@ -213,31 +231,31 @@ public partial class MainMenu : Control
             pt.AddThemeFontSizeOverride("font_size", 9);
             p.AddChild(pt);
 
-            var lbl = new Label { Position = new(82f, rowY + 8f), Size = new(208f, 16f), Modulate = new Color("e9ecef") };
-            lbl.AddThemeFontSizeOverride("font_size", 9);
+            var lbl = new Label { Position = new(82f, rowY + 8f), Size = new(208f, 16f), ClipText = true, Modulate = new Color("e9ecef") };
+            lbl.AddThemeFontSizeOverride("font_size", 8);
             p.AddChild(lbl);
             _slotLabels[i] = lbl;
 
-            var badge = new Label { Position = new(296f, rowY + 8f), Size = new(70f, 16f), HorizontalAlignment = HorizontalAlignment.Right };
+            var badge = new Label { Position = new(296f, rowY + 8f), Size = new(70f, 16f), HorizontalAlignment = HorizontalAlignment.Right, ClipText = true };
             badge.AddThemeFontSizeOverride("font_size", 8);
             p.AddChild(badge);
             _slotBadges[i] = badge;
         }
 
         p.AddChild(new ColorRect { Color = new Color(0.08f, 0.13f, 0.20f, 0.92f), Position = new(390f, 86f), Size = new(212f, 118f) });
-        _lobbyInfo = new Label { Position = new(398f, 92f), Size = new(198f, 108f), AutowrapMode = TextServer.AutowrapMode.WordSmart, Modulate = new Color("d8f3dc") };
+        _lobbyInfo = new Label { Position = new(398f, 92f), Size = new(198f, 108f), AutowrapMode = TextServer.AutowrapMode.WordSmart, ClipText = true, Modulate = new Color("d8f3dc") };
         _lobbyInfo.AddThemeFontSizeOverride("font_size", 8);
         p.AddChild(_lobbyInfo);
 
-        _btnAddBot = MakeBtn(p, "+ THÊM BOT", new(390f, 212f), new(102f, 28f), false);
+        _btnAddBot = MakeBtn(p, "+ THÊM BOT", new(390f, 212f), new(102f, 28f), false, 8);
         _btnAddBot.Pressed += () => _net.AddBot();
 
-        _btnRemoveBot = MakeBtn(p, "- XÓA BOT", new(500f, 212f), new(102f, 28f), false);
+        _btnRemoveBot = MakeBtn(p, "- XÓA BOT", new(500f, 212f), new(102f, 28f), false, 8);
         _btnRemoveBot.Pressed += () => _net.RemoveBot();
 
-        MakeBtn(p, "ĐỔI NHÂN VẬT (NAM/NỮ)", new(42f, 256f), new(162f, 28f), false).Pressed += () => _net.ToggleLocalGender();
+        MakeBtn(p, "ĐỔI NHÂN VẬT (NAM/NỮ)", new(38f, 256f), new(166f, 28f), false, 8).Pressed += () => _net.ToggleLocalGender();
 
-        _btnCombo = MakeBtn(p, "MAP: NGẪU NHIÊN", new(212f, 256f), new(166f, 28f), false);
+        _btnCombo = MakeBtn(p, "MAP: NGẪU NHIÊN (A/B)", new(212f, 256f), new(166f, 28f), false, 8);
         _btnCombo.Pressed += () =>
         {
             if (!_net.IsHost) return;
@@ -251,30 +269,27 @@ public partial class MainMenu : Control
             _net.SetCombination(next);
         };
 
-        _btnStart = MakeBtn(p, "BẮT ĐẦU VÁN ĐẤU", new(390f, 248f), new(212f, 40f), true);
+        _btnStart = MakeBtn(p, "BẮT ĐẦU VÁN ĐẤU", new(390f, 248f), new(212f, 40f), true, 9);
         _btnStart.Pressed += () => _net.StartMatch(System.Environment.TickCount & 0x7FFFFFFF);
 
-        MakeBtn(p, "← RỜI PHÒNG", new(42f, 294f), new(162f, 28f), false).Pressed += () => LeavePressed?.Invoke();
+        MakeBtn(p, "← RỜI PHÒNG", new(38f, 294f), new(166f, 28f), false, 8).Pressed += () => LeavePressed?.Invoke();
 
-        _btnReset = MakeBtn(p, "LÀM MỚI PHÒNG", new(212f, 294f), new(166f, 28f), false);
+        _btnReset = MakeBtn(p, "LÀM MỚI PHÒNG", new(212f, 294f), new(166f, 28f), false, 8);
         _btnReset.Pressed += () => ResetRoomPressed?.Invoke();
-
-        return p;
     }
 
-    private Control BuildJoinPanel()
+    private void BuildJoinPanel(Control p)
     {
-        var p = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(p, "04 / VÀO PHÒNG LAN");
 
         p.AddChild(new ColorRect { Color = new Color("ffd166"), Position = new(118f, 90f), Size = new(384f, 224f) });
         p.AddChild(new ColorRect { Color = new Color("132030"), Position = new(120f, 92f), Size = new(380f, 220f) });
 
-        var mt = new Label { Text = "KẾT NỐI PHÒNG LAN", Position = new(140f, 102f), Modulate = new Color("ffd166") };
+        var mt = new Label { Text = "KẾT NỐI PHÒNG LAN", Position = new(140f, 102f), Size = new(340f, 20f), Modulate = new Color("ffd166") };
         mt.AddThemeFontSizeOverride("font_size", 12);
         p.AddChild(mt);
 
-        var lip = new Label { Text = "ĐỊA CHỈ IP CHỦ PHÒNG (BẮT BUỘC):", Position = new(140f, 126f), Modulate = new Color("a8dadc") };
+        var lip = new Label { Text = "ĐỊA CHỈ IP CHỦ PHÒNG (BẮT BUỘC):", Position = new(140f, 126f), Size = new(340f, 16f), Modulate = new Color("a8dadc") };
         lip.AddThemeFontSizeOverride("font_size", 9);
         p.AddChild(lip);
 
@@ -282,7 +297,7 @@ public partial class MainMenu : Control
         _ipInput.AddThemeFontSizeOverride("font_size", 10);
         p.AddChild(_ipInput);
 
-        var lp = new Label { Text = $"CỔNG (TÙY CHỌN — Mặc định {_port}):", Position = new(140f, 178f), Modulate = new Color("a8dadc") };
+        var lp = new Label { Text = $"CỔNG (TÙY CHỌN — Mặc định {_port}):", Position = new(140f, 178f), Size = new(340f, 16f), Modulate = new Color("a8dadc") };
         lp.AddThemeFontSizeOverride("font_size", 9);
         p.AddChild(lp);
 
@@ -290,11 +305,11 @@ public partial class MainMenu : Control
         _portInput.AddThemeFontSizeOverride("font_size", 10);
         p.AddChild(_portInput);
 
-        _joinError = new Label { Text = "", Position = new(140f, 226f), Size = new(340f, 18f), Modulate = new Color("ff6b6b"), Visible = false };
+        _joinError = new Label { Text = "", Position = new(140f, 226f), Size = new(340f, 18f), ClipText = true, Modulate = new Color("ff6b6b"), Visible = false };
         _joinError.AddThemeFontSizeOverride("font_size", 8);
         p.AddChild(_joinError);
 
-        MakeBtn(p, "KẾT NỐI", new(140f, 250f), new(160f, 36f), true).Pressed += () =>
+        MakeBtn(p, "KẾT NỐI", new(140f, 250f), new(160f, 36f), true, 9).Pressed += () =>
         {
             string ip = _ipInput.Text.Trim();
             if (string.IsNullOrEmpty(ip)) { ShowJoinError("Vui lòng nhập địa chỉ IP của Chủ phòng."); return; }
@@ -307,13 +322,11 @@ public partial class MainMenu : Control
             _joinError.Visible = false;
             JoinPressed?.Invoke(ip, port);
         };
-        MakeBtn(p, "HỦY", new(320f, 250f), new(160f, 36f), false).Pressed += () => ShowPanel(_panelMulti);
-        return p;
+        MakeBtn(p, "HỦY", new(320f, 250f), new(160f, 36f), false, 9).Pressed += () => ShowPanel(_panelMulti);
     }
 
-    private Control BuildSettingsPanel()
+    private void BuildSettingsPanel(Control p)
     {
-        var p = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(p, "05 / CÀI ĐẶT");
 
         p.AddChild(new ColorRect { Color = new Color(0.08f, 0.13f, 0.20f, 0.90f), Position = new(42f, 92f), Size = new(348f, 224f) });
@@ -329,14 +342,14 @@ public partial class MainMenu : Control
         });
         bLbl.Text = $"{Mathf.RoundToInt(_settings.Brightness * 100f)}%";
 
-        var btnTraj = MakeBtn(p, _settings.ShowTrajectoryPreview ? "QUỸ ĐẠO DỰ ĐOÁN NHẢY: BẬT" : "QUỸ ĐẠO DỰ ĐOÁN NHẢY: TẮT", new(54f, 214f), new(322f, 28f), false);
+        var btnTraj = MakeBtn(p, _settings.ShowTrajectoryPreview ? "QUỸ ĐẠO DỰ ĐOÁN NHẢY: BẬT" : "QUỸ ĐẠO DỰ ĐOÁN NHẢY: TẮT", new(54f, 214f), new(322f, 28f), false, 8);
         btnTraj.Pressed += () =>
         {
             _settings.ShowTrajectoryPreview = !_settings.ShowTrajectoryPreview;
             btnTraj.Text = _settings.ShowTrajectoryPreview ? "QUỸ ĐẠO DỰ ĐOÁN NHẢY: BẬT" : "QUỸ ĐẠO DỰ ĐOÁN NHẢY: TẮT";
         };
 
-        var btnGender = MakeBtn(p, GenderText(_settings.LocalGender), new(54f, 248f), new(322f, 28f), false);
+        var btnGender = MakeBtn(p, GenderText(_settings.LocalGender), new(54f, 248f), new(322f, 28f), false, 8);
         btnGender.Pressed += () =>
         {
             _settings.LocalGender = _settings.LocalGender == CharacterGender.Male ? CharacterGender.Female : CharacterGender.Male;
@@ -348,14 +361,14 @@ public partial class MainMenu : Control
             Text = "ĐIỀU KHIỂN: A/D (Đi & Chọn hướng) · SPACE/W (Tích lực) · Nhả A/D trước: Hủy",
             Position = new(54f, 286f),
             Size = new(324f, 20f),
+            ClipText = true,
             Modulate = new Color("a8dadc"),
         };
         ctl.AddThemeFontSizeOverride("font_size", 8);
         p.AddChild(ctl);
 
-        MakeBtn(p, "ÁP DỤNG", new(414f, 224f), new(180f, 38f), true).Pressed += () => { _settings.Audio?.PlayUiCue(); ShowPanel(_panelMain); };
-        MakeBtn(p, "QUAY LẠI", new(414f, 272f), new(180f, 38f), false).Pressed += () => ShowPanel(_panelMain);
-        return p;
+        MakeBtn(p, "ÁP DỤNG", new(414f, 224f), new(180f, 38f), true, 9).Pressed += () => { _settings.Audio?.PlayUiCue(); ShowPanel(_panelMain); };
+        MakeBtn(p, "QUAY LẠI", new(414f, 272f), new(180f, 38f), false, 9).Pressed += () => ShowPanel(_panelMain);
     }
 
     private static string GenderText(CharacterGender g) =>
@@ -399,9 +412,9 @@ public partial class MainMenu : Control
 
         _btnCombo.Text = _net.LobbyCombination switch
         {
-            MapCombination.CombinationA => "MAP: TỔ HỢP A (RỪNG→NÚI→ĐỀN)",
-            MapCombination.CombinationB => "MAP: TỔ HỢP B (NÚI→RỪNG→ĐỀN)",
-            _ => "MAP: NGẪU NHIÊN (A / B)",
+            MapCombination.CombinationA => "MAP: A (RỪNG→NÚI→ĐỀN)",
+            MapCombination.CombinationB => "MAP: B (NÚI→RỪNG→ĐỀN)",
+            _ => "MAP: NGẪU NHIÊN (A/B)",
         };
         _btnCombo.Disabled = !host;
 
@@ -440,10 +453,17 @@ public partial class MainMenu : Control
         p.AddChild(l);
     }
 
-    private static Button MakeBtn(Control p, string text, Vector2 pos, Vector2 size, bool gold)
+    private static Button MakeBtn(Control p, string text, Vector2 pos, Vector2 size, bool gold, int fontSize = 9)
     {
-        var b = new Button { Text = text, Position = pos, Size = size, Alignment = HorizontalAlignment.Left };
-        b.AddThemeFontSizeOverride("font_size", 9);
+        var b = new Button
+        {
+            Alignment = HorizontalAlignment.Left,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            CustomMinimumSize = size,
+        };
+        p.AddChild(b);
+        b.AddThemeFontSizeOverride("font_size", fontSize);
         b.AddThemeColorOverride("font_color", gold ? new Color("fff3b0") : new Color("e0fbfc"));
         Color border = gold ? new Color("ffd166") : new Color("56cfe1");
         var normal = new StyleBoxFlat { BgColor = new Color("132336"), BorderColor = border, BorderWidthLeft = 4, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1, ContentMarginLeft = 10, ContentMarginRight = 8, ContentMarginTop = 4, ContentMarginBottom = 4 };
@@ -453,7 +473,9 @@ public partial class MainMenu : Control
         b.AddThemeStyleboxOverride("pressed", normal);
         b.AddThemeStyleboxOverride("focus", hover);
         b.AddThemeStyleboxOverride("disabled", new StyleBoxFlat { BgColor = new Color("101822"), BorderColor = new Color("3c4c5c"), BorderWidthLeft = 2, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1, ContentMarginLeft = 10 });
-        p.AddChild(b);
+        b.Text = text;
+        b.Position = pos;
+        b.Size = size;
         return b;
     }
 

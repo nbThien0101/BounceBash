@@ -70,4 +70,34 @@ public class FullTowerComplianceTests
         Assert.True(bestHeightPx < 2560f || match.IsOver,
             $"Expected bots to climb past Sector 1 (y < 2560), reached bestY={bestHeightPx:0.0}");
     }
+
+    [Theory]
+    [InlineData(MapCombination.CombinationA)]
+    [InlineData(MapCombination.CombinationB)]
+    public void SoloBot_Full3840PxTower_ClimbsThroughBothUnifiedSeamsToGoal(MapCombination combo)
+    {
+        var level = ModuleCatalog.BuildTower(combo, seed: 2026, out var resolved);
+        Assert.Equal(combo, resolved);
+
+        var t = Tuning.GddPreset() with { SoloScrollSpeed = 0f, BotChargeJitterTicks = 0 };
+        var terrain = Terrain.FromLevel(level);
+        var graph = NavGraph.Build(terrain, t, Dt);
+        var goalRect = (level.Goal.X * 16f, level.Goal.Y * 16f, (level.Goal.X + level.Goal.W) * 16f, (level.Goal.Y + level.Goal.H) * 16f);
+        var reach = graph.ReachableTo(b => graph.IsGoalBlock(b, goalRect));
+
+        var match = new Core.Match(level, t, MatchMode.Solo, new[] { new PlayerSlot("BOT", true, CharacterGender.Female) }, 360f, seed: 7, canClimbFromBlock: reach.Contains);
+        var brain = new BotBrain(graph, match, 0, new Random(7));
+        var input = new InputFrame[1];
+
+        int ticks = 0;
+        for (; ticks < 60 * 180 && !match.IsOver; ticks++)
+        {
+            input[0] = brain.Think(Dt);
+            match.Tick(input, Dt);
+        }
+
+        _out.WriteLine($"T9 {combo}: outcome={match.Outcome}, reason={match.Reason}, pos=({match.Players[0].Body.Position.X:0},{match.Players[0].Body.Position.Y:0}), ticks={ticks} ({ticks / 60f:0.0}s), lives={match.Players[0].Lives.Current}");
+        Assert.Equal(OutcomeKind.Win, match.Outcome);
+        Assert.Equal(OutcomeReason.Potion, match.Reason);
+    }
 }

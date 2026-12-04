@@ -225,7 +225,8 @@ public class ComplianceTests
             new CoreEvent(CoreEventKind.DirectionLocked, 0, 1, Value: -1, Magnitude: 1.5f),
             new CoreEvent(CoreEventKind.TrapWarn, 0, Value: 7),
         };
-        var evCopy = MatchSnapshot.DeserializeEvents(MatchSnapshot.SerializeEvents(evs));
+        var evCopy = MatchSnapshot.DeserializeEvents(MatchSnapshot.SerializeEvents(evs, tick: 42), out int batchTick);
+        Assert.Equal(42, batchTick);
         Assert.Equal(2, evCopy.Length);
         Assert.Equal(evs[0], evCopy[0]);
         Assert.Equal(evs[1], evCopy[1]);

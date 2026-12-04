@@ -166,6 +166,7 @@ public sealed class BotBrain
 
         float dx = _launch.X - body.Position.X;
         bool stopped = MathF.Abs(body.Velocity.X) < 1f;
+        float advanceBand = body.Surface == SurfaceKind.Slick ? 18f : 4.5f;
         if (stopped && MathF.Abs(dx) <= 24f && body.LockedDirection != _launch.Dir)
         {
             int n = VerifyFromHere(body);
@@ -176,13 +177,13 @@ public sealed class BotBrain
                 _state = State.Charge;
                 return Dir(_launch.Dir) with { Jump = true };
             }
-            if (MathF.Abs(dx) <= 3f)
+            if (MathF.Abs(dx) <= advanceBand)
             {
                 if (++_option >= _options.Count) { Block(_from, _to); _state = State.Wait; return InputFrame.None; }
                 _launch = _options[_option];
             }
         }
-        float tolerance = body.Surface == SurfaceKind.Slick && MathF.Abs(dx) <= 16f ? 16f : 2f;
+        float tolerance = body.Surface == SurfaceKind.Slick && MathF.Abs(dx) <= 16f ? 16f : 3.5f;
         return WalkTo(body, _launch.X, tolerance);
     }
 

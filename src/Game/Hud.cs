@@ -164,33 +164,40 @@ public partial class Hud : CanvasLayer
 
         if (_canRetry)
         {
-            var retry = MakeButton("CHƠI LẠI [R]", new Vector2(154f, 240f), new Vector2(158f, 38f), true);
+            var retry = MakeButton(_resultOverlay, "CHƠI LẠI [R]", new Vector2(154f, 240f), new Vector2(158f, 38f), true);
             retry.Pressed += () => RetryRequested?.Invoke();
-            _resultOverlay.AddChild(retry);
 
-            var menu = MakeButton("VỀ MENU [ESC]", new Vector2(328f, 240f), new Vector2(158f, 38f), false);
+            var menu = MakeButton(_resultOverlay, "VỀ MENU [ESC]", new Vector2(328f, 240f), new Vector2(158f, 38f), false);
             menu.Pressed += () => MenuRequested?.Invoke();
-            _resultOverlay.AddChild(menu);
         }
         else
         {
-            var menu = MakeButton("VỀ MENU [ESC]", new Vector2(241f, 240f), new Vector2(158f, 38f), false);
+            var menu = MakeButton(_resultOverlay, "VỀ MENU [ESC]", new Vector2(241f, 240f), new Vector2(158f, 38f), false);
             menu.Pressed += () => MenuRequested?.Invoke();
-            _resultOverlay.AddChild(menu);
         }
     }
 
-    private static Button MakeButton(string text, Vector2 pos, Vector2 size, bool gold)
+    private static Button MakeButton(Control parent, string text, Vector2 pos, Vector2 size, bool gold)
     {
-        var btn = new Button { Text = text, Position = pos, Size = size };
-        btn.AddThemeFontSizeOverride("font_size", 10);
+        var btn = new Button
+        {
+            CustomMinimumSize = size,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+        };
+        parent.AddChild(btn);
+        btn.AddThemeFontSizeOverride("font_size", 9);
         Color border = gold ? new Color("ffd166") : new Color("56cfe1");
         var normal = new StyleBoxFlat { BgColor = new Color("162638"), BorderColor = border, BorderWidthLeft = 4, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1 };
         var hover = new StyleBoxFlat { BgColor = new Color("203852"), BorderColor = border.Lightened(0.2f), BorderWidthLeft = 4, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1 };
         btn.AddThemeStyleboxOverride("normal", normal);
         btn.AddThemeStyleboxOverride("hover", hover);
         btn.AddThemeStyleboxOverride("pressed", normal);
+        btn.AddThemeStyleboxOverride("focus", hover);
         btn.AddThemeColorOverride("font_color", gold ? new Color("fff3b0") : new Color("e0fbfc"));
+        btn.Text = text;
+        btn.Position = pos;
+        btn.Size = size;
         return btn;
     }
 

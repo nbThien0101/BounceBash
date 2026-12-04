@@ -49,6 +49,7 @@ public partial class MatchRunner : Node2D
     private MatchSnapshot? _latest;
     private bool _resultShown;
     private int _scriptTick;
+    private int _lastAppliedEventTick = -1;
     private float _viewHeight;
     private float _chargePulseTimer;
 
@@ -76,7 +77,7 @@ public partial class MatchRunner : Node2D
         InputSetup.ResetOrderTracking();
         _viewHeight = (int)ProjectSettings.GetSetting("display/window/size/viewport_height");
         bool versus = _setup.Mode == MatchMode.Versus;
-        _visuals = LevelBuilder.Build(this, _level, versus);
+        _visuals = LevelBuilder.Build(this, _level, versus, _t.CollapseTriggerDelay);
 
         int n = _setup.Roster.Length;
         _views = new PlayerView[n];
@@ -191,8 +192,8 @@ public partial class MatchRunner : Node2D
         if (match.EventsThisTick.Count > 0)
         {
             var arr = match.EventsThisTick.ToArray();
-            OnEventsReceived(arr);
-            if (_setup.Role == NetRole.Host) _net!.SendEvents(MatchSnapshot.SerializeEvents(arr));
+            OnEventsReceived(match.TickCount, arr);
+            if (_setup.Role == NetRole.Host) _net!.SendEvents(MatchSnapshot.SerializeEvents(arr, match.TickCount));
         }
 
         var snap = match.Capture();
@@ -242,8 +243,10 @@ public partial class MatchRunner : Node2D
         catch (Exception e) when (e is System.IO.EndOfStreamException or System.IO.InvalidDataException) { }
     }
 
-    private void OnEventsReceived(CoreEvent[] events)
+    private void OnEventsReceived(int tick, CoreEvent[] events)
     {
+        if (tick > 0 && tick <= _lastAppliedEventTick) return;
+        if (tick > 0) _lastAppliedEventTick = tick;
         foreach (var ev in events)
         {
             _audio.HandleCoreEvent(in ev, _setup.Roster);

@@ -6,23 +6,35 @@ using Godot;
 namespace BounceBash.Game;
 
 /// <summary>
-/// Builds rich presentation visuals from canonical <see cref="LevelData"/>:
-/// - Theme backdrops + atmospheric silhouettes (Forest trees/vines, Mountain crags, Temple altar/columns)
-/// - DB32 8-tile <c>sector_tileset.png</c> platform rendering (Normal, BounceWall, Low-Friction L, Recovery F)
-/// - Dynamic <see cref="TrapLayer"/> rendering collapsing platforms (T) from host <see cref="MatchSnapshot.Traps"/>
-/// - Dynamic <see cref="ItemLayer"/> rendering collectible items from host <see cref="MatchSnapshot.Items"/>
-/// - Dynamic <see cref="GoalLayer"/> rendering GoalZone beacon &amp; Elixir potion.
-/// Contains ZERO duplicate physics or StaticBody2D colliders; Core owns collision.
+/// Presentation-only OPP Visual Renderer (GDD v1.0.1 &amp; Revision 3 Thiên baseline a09b22b):
+/// - Crisp 2× nearest-neighbor biome backgrounds (320×360 -> 640×720 tiled &amp; crossfaded across 640×1280 sectors)
+/// - 12-band seamless biome transition crossfades + Unified Gateways (Tent, Stone Arch, Temple Portal + keystones)
+/// - Decorative CC0 OPP props (rope bridge, ferns, blue cave crystals, temple ivy, golden lanterns) behind gameplay
+/// - Authentic 3-slice OPP Platform &amp; Wall atlases (opp_platform_kits.png, opp_wall_kits.png)
+/// - OPP Cracked Sandstone TrapLayer driven strictly by host <see cref="MatchSnapshot.Traps"/>
+/// - ItemLayer &amp; GoalLayer (Elixir + GoalZone shimmer). Contains ZERO collision bodies or duplicate physics.
 /// </summary>
 public static partial class LevelBuilder
 {
-    public static LevelVisuals Build(Node2D parent, LevelData level, bool versus)
+    public static LevelVisuals Build(Node2D parent, LevelData level, bool versus, float trapTriggerDelay = 1.5f)
     {
-        var texTileset = LoadTex("res://assets/sprites/tilesets/sector_tileset.png");
-        var worldCanvas = new WorldLayer(level, texTileset) { ZIndex = -5 };
+        var tex = new OppTextureSet(
+            LoadTex("res://assets/sprites/backgrounds/bg_jungle.png"),
+            LoadTex("res://assets/sprites/backgrounds/bg_mountain.png"),
+            LoadTex("res://assets/sprites/backgrounds/bg_temple.png"),
+            LoadTex("res://assets/sprites/tilesets/opp_platform_kits.png"),
+            LoadTex("res://assets/sprites/tilesets/opp_wall_kits.png"),
+            LoadTex("res://assets/sprites/props/opp/tile_jungle_plants_objects.png"),
+            LoadTex("res://assets/sprites/tilesets/opp/tile_jungle_bridge.png"),
+            LoadTex("res://assets/sprites/props/opp/tile_cave_bg_crystal.png"),
+            LoadTex("res://assets/sprites/tilesets/opp/tile_temple.png"),
+            LoadTex("res://assets/sprites/tilesets/opp/tile_castle_grey.png"),
+            LoadTex("res://assets/sprites/props/opp/tile_jungle_tree_dark.png"));
+
+        var worldCanvas = new WorldLayer(level, tex) { ZIndex = -5 };
         parent.AddChild(worldCanvas);
 
-        var trapLayer = new TrapLayer(level, texTileset) { ZIndex = 0 };
+        var trapLayer = new TrapLayer(level, tex.PlatformKits, trapTriggerDelay) { ZIndex = 0 };
         parent.AddChild(trapLayer);
 
         var itemLayer = new ItemLayer(
@@ -35,23 +47,52 @@ public static partial class LevelBuilder
         var goalLayer = new GoalLayer(level, versus, LoadTex("res://assets/sprites/props/elixir.png")) { ZIndex = 2 };
         parent.AddChild(goalLayer);
 
-        return new LevelVisuals(trapLayer, itemLayer, goalLayer);
+        return new LevelVisuals(trapLayer, itemLayer, goalLayer, tex.LoadedCount);
     }
 
     private static Texture2D? LoadTex(string path) => ResourceLoader.Exists(path) ? GD.Load<Texture2D>(path) : null;
 
-    public sealed record LevelVisuals(TrapLayer Traps, ItemLayer Items, GoalLayer Goal);
+    public sealed record LevelVisuals(TrapLayer Traps, ItemLayer Items, GoalLayer Goal, int LoadedOppTextureCount = 0);
+
+    public sealed record OppTextureSet(
+        Texture2D? BgForest,
+        Texture2D? BgMountain,
+        Texture2D? BgTemple,
+        Texture2D? PlatformKits,
+        Texture2D? WallKits,
+        Texture2D? JungleProps,
+        Texture2D? JungleBridge,
+        Texture2D? CaveCrystals,
+        Texture2D? TempleSheet,
+        Texture2D? CastleGrey,
+        Texture2D? JungleTreeDark)
+    {
+        public int LoadedCount =>
+            (BgForest is not null ? 1 : 0) + (BgMountain is not null ? 1 : 0) + (BgTemple is not null ? 1 : 0)
+            + (PlatformKits is not null ? 1 : 0) + (WallKits is not null ? 1 : 0)
+            + (JungleProps is not null ? 1 : 0) + (JungleBridge is not null ? 1 : 0)
+            + (CaveCrystals is not null ? 1 : 0) + (TempleSheet is not null ? 1 : 0)
+            + (CastleGrey is not null ? 1 : 0) + (JungleTreeDark is not null ? 1 : 0);
+    }
 
     private partial class WorldLayer : Node2D
     {
         private readonly LevelData _level;
-        private readonly Texture2D? _tileset;
+        private readonly OppTextureSet _tex;
 
-        public WorldLayer(LevelData level, Texture2D? tileset)
+        public WorldLayer(LevelData level, OppTextureSet tex)
         {
             _level = level;
-            _tileset = tileset;
+            _tex = tex;
+            TextureFilter = TextureFilterEnum.Nearest;
         }
+
+        private static Color GetSeamAtmosphereColor(SectorTheme theme) => theme switch
+        {
+            SectorTheme.Forest => new Color("0e1e18"),
+            SectorTheme.Mountain => new Color("151b2b"),
+            _ => new Color("1c1219"),
+        };
 
         public override void _Draw()
         {
@@ -66,143 +107,371 @@ public static partial class LevelBuilder
                 {
                     float y0 = s.TopTileY * ts;
                     float h = s.HeightTiles * ts;
-                    Color bg = s.Theme switch
-                    {
-                        SectorTheme.Forest => new Color("112318"),
-                        SectorTheme.Mountain => new Color("161925"),
-                        _ => new Color("1e131a"),
-                    };
-                    DrawRect(new Rect2(0f, y0, _level.WidthPx, h), bg, true);
-                    DrawThemeSilhouettes(s.Theme, y0, h);
-
-                    if (ThemeDB.FallbackFont is not null)
-                        DrawString(ThemeDB.FallbackFont, new Vector2(40f, y0 + 20f),
-                            $"SECTOR {s.SectorIndex + 1}: {s.DisplayTitle.ToUpperInvariant()}",
-                            HorizontalAlignment.Left, -1f, 9, new Color(0.88f, 0.90f, 0.94f, 0.36f));
+                    DrawSectorBackground(s, y0, h);
+                    DrawSeamlessBiomeTransitions(s, y0, h);
                 }
+                foreach (var s in _level.Sectors)
+                    DrawEntryGatewayAndCampProps(s, s.TopTileY * ts, s.HeightTiles * ts);
             }
 
             // Subtle 640x320 chunk boundary guidelines
             for (float y = 320f; y < _level.HeightPx; y += 320f)
-                DrawLine(new Vector2(0f, y), new Vector2(_level.WidthPx, y), new Color(1f, 1f, 1f, 0.05f), 1f);
+                DrawLine(new Vector2(0f, y), new Vector2(_level.WidthPx, y), new Color(1f, 1f, 1f, 0.04f), 1f);
 
+            // 1. Background decorative props per platform (strictly behind geometry & characters)
             foreach (var p in _level.Platforms)
             {
-                if (p.Kind.Equals("T", StringComparison.OrdinalIgnoreCase)) continue; // drawn dynamically by TrapLayer
+                if (p.Kind.Equals("T", StringComparison.OrdinalIgnoreCase)) continue;
+                var rect = new Rect2(p.X * ts, p.Y * ts, p.W * ts, p.H * ts);
+                bool isWallOrCeil = p.Kind.Equals("W", StringComparison.OrdinalIgnoreCase)
+                                 || p.Kind.Equals("C", StringComparison.OrdinalIgnoreCase);
+                DrawPlatformDecorProps(rect, isWallOrCeil, p.Surface, p.Tag, ThemeAtTileY(p.Y));
+            }
 
+            // 2. Authentic CC0 OPP 3-slice platforms & walls
+            foreach (var p in _level.Platforms)
+            {
+                if (p.Kind.Equals("T", StringComparison.OrdinalIgnoreCase)) continue;
                 var rect = new Rect2(p.X * ts, p.Y * ts, p.W * ts, p.H * ts);
                 var theme = ThemeAtTileY(p.Y);
                 bool isWallOrCeil = p.Kind.Equals("W", StringComparison.OrdinalIgnoreCase)
                                  || p.Kind.Equals("C", StringComparison.OrdinalIgnoreCase);
 
-                if (_tileset is not null)
-                {
-                    int colBase = theme switch
-                    {
-                        SectorTheme.Forest => 0,
-                        SectorTheme.Mountain => 2,
-                        _ => 4,
-                    };
-                    int col = (!isWallOrCeil && p.Surface == SurfaceKind.Slick) ? 6 : colBase + (isWallOrCeil ? 1 : 0);
-                    var src = new Rect2(col * 16f, 0f, 16f, 16f);
-                    for (int ty = 0; ty < p.H; ty++)
-                    for (int tx = 0; tx < p.W; tx++)
-                        DrawTextureRectRegion(_tileset, new Rect2((p.X + tx) * ts, (p.Y + ty) * ts, ts, ts), src);
-                }
-                else
-                {
-                    DrawRect(rect, isWallOrCeil ? new Color(0.32f, 0.34f, 0.42f) : new Color(0.50f, 0.50f, 0.52f), true);
-                }
-
                 if (isWallOrCeil)
                 {
-                    Color border = theme switch
-                    {
-                        SectorTheme.Forest => new Color("d9a066"),
-                        SectorTheme.Mountain => new Color("639bff"),
-                        _ => new Color("f4a261"),
-                    };
-                    DrawRect(rect, border with { A = 0.65f }, false, 1f);
-                }
-                else if (p.Surface == SurfaceKind.Slick)
-                {
-                    DrawRect(new Rect2(rect.Position.X, rect.Position.Y, rect.Size.X, 3.5f), new Color("72efdd"), true);
-                    DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("e0fbfc"), 1.5f);
-                    for (float sx = rect.Position.X + 8f; sx < rect.End.X - 8f; sx += 16f)
-                        DrawLine(new Vector2(sx, rect.Position.Y + 4f), new Vector2(sx + 5f, rect.Position.Y + 1f), Colors.White, 1f);
+                    DrawOppBounceWall(rect, theme, p.Tag);
                 }
                 else
                 {
-                    Color topTrim = p.Kind.Equals("F", StringComparison.OrdinalIgnoreCase)
-                        ? new Color("80ed99")
-                        : theme switch
-                        {
-                            SectorTheme.Forest => new Color("99e550"),
-                            SectorTheme.Mountain => new Color("cbdbfc"),
-                            _ => new Color("fbf236"),
-                        };
-                    DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), topTrim, 1.8f);
+                    bool isRec = p.Kind.Equals("F", StringComparison.OrdinalIgnoreCase);
+                    DrawOppPlatform(rect, theme, p.Surface, isRec, p.Tag);
                 }
             }
-        }
 
-        private SectorTheme ThemeAtTileY(int tileY)
-        {
+            // 3. Outer wall carved stone keystones at unified sector seams
             foreach (var s in _level.Sectors)
-                if (tileY >= s.TopTileY && tileY < s.TopTileY + s.HeightTiles) return s.Theme;
-            return SectorTheme.Mountain;
+            {
+                if (s.SectorIndex > 0)
+                    DrawOuterWallSeamKeystones(s.Theme, (s.TopTileY + s.HeightTiles) * ts);
+            }
         }
 
-        private void DrawThemeSilhouettes(SectorTheme theme, float y0, float h)
+        private void DrawSectorBackground(SectorMetaData s, float y0, float h)
         {
-            if (theme == SectorTheme.Forest)
+            Texture2D? bg = s.Theme switch
             {
-                var trunk = new Color(0.10f, 0.20f, 0.13f, 0.58f);
-                var vine = new Color(0.16f, 0.34f, 0.20f, 0.42f);
-                foreach (float tx in new[] { 78f, 224f, 386f, 526f })
-                {
-                    DrawRect(new Rect2(tx, y0 + 32f, 28f, h - 64f), trunk, true);
-                    DrawRect(new Rect2(tx - 10f, y0 + 32f, 48f, 16f), new Color(0.24f, 0.46f, 0.22f, 0.22f), true);
-                }
-                foreach (float vx in new[] { 152f, 304f, 462f })
-                    DrawLine(new Vector2(vx, y0 + 48f), new Vector2(vx, y0 + h * 0.45f), vine, 2f);
+                SectorTheme.Forest => _tex.BgForest,
+                SectorTheme.Mountain => _tex.BgMountain,
+                _ => _tex.BgTemple,
+            };
+
+            if (bg is null)
+            {
+                DrawRect(new Rect2(0f, y0, _level.WidthPx, h), GetSeamAtmosphereColor(s.Theme), true);
+                return;
             }
-            else if (theme == SectorTheme.Mountain)
+
+            // Preserve exact 2x pixel proportion (320x360 -> 640x720) inside 640x1280 sector:
+            // Lower backdrop anchors to sector bottom (y0 + 560 .. y0 + 1280, deeper ambient tint);
+            // Upper hero backdrop covers y0 .. y0 + 560 solid then crossfades smoothly across y0 + 560 .. y0 + 720.
+            float lowerTop = y0 + h - 720f;
+            if (h <= 725f)
             {
-                var crag = new Color(0.13f, 0.16f, 0.24f, 0.62f);
-                DrawPolygon(
-                    new[] { new Vector2(32, y0 + h - 40), new Vector2(160, y0 + h * 0.55f), new Vector2(310, y0 + h * 0.72f), new Vector2(470, y0 + h * 0.38f), new Vector2(608, y0 + h * 0.62f), new Vector2(608, y0 + h - 40) },
-                    new[] { crag });
-                foreach (float rx in new[] { 116f, 272f, 434f, 548f })
-                    DrawLine(new Vector2(rx, y0 + 40f), new Vector2(rx, y0 + h - 48f), new Color(0.45f, 0.56f, 0.72f, 0.16f), 1.5f);
+                DrawTextureRect(bg, new Rect2(0f, y0, _level.WidthPx, h), false);
+                return;
+            }
+
+            DrawTextureRect(bg, new Rect2(0f, lowerTop, _level.WidthPx, 720f), false, new Color(0.84f, 0.86f, 0.90f, 1f));
+            DrawTextureRectRegion(bg, new Rect2(0f, y0, _level.WidthPx, 560f), new Rect2(0f, 0f, 320f, 280f));
+
+            const int fadeBands = 16;
+            const float dstBandH = 10f; // 16 * 10 = 160 px overlap
+            const float srcBandH = 5f;  // 16 * 5  = 80 px (280..360 in 320x360 source)
+            for (int i = 0; i < fadeBands; i++)
+            {
+                float alpha = 1f - ((i + 0.5f) / fadeBands);
+                DrawTextureRectRegion(
+                    bg,
+                    new Rect2(0f, y0 + 560f + i * dstBandH, _level.WidthPx, dstBandH),
+                    new Rect2(0f, 280f + i * srcBandH, 320f, srcBandH),
+                    new Color(1f, 1f, 1f, alpha));
+            }
+
+            if (s.Theme == SectorTheme.Forest && _tex.JungleTreeDark is not null)
+            {
+                DrawTextureRectRegion(
+                    _tex.JungleTreeDark,
+                    new Rect2(44f, lowerTop + 140f, 128f, 240f),
+                    new Rect2(0f, 0f, 160f, 300f),
+                    new Color(0.75f, 0.85f, 0.80f, 0.16f));
+            }
+        }
+
+        private void DrawSeamlessBiomeTransitions(SectorMetaData s, float y0, float h)
+        {
+            const int bands = 12;
+            const float bandH = 6f;
+
+            // Blend bottom edge of sector from PreviousTheme into current sector
+            if (s.PreviousTheme is { } prev)
+            {
+                Color seamBlend = GetSeamAtmosphereColor(prev).Lerp(GetSeamAtmosphereColor(s.Theme), 0.5f);
+                float yBot = y0 + h;
+                for (int i = 0; i < bands; i++)
+                {
+                    float t = 1f - (i / (float)bands);
+                    DrawRect(new Rect2(0f, yBot - (i + 1) * bandH, _level.WidthPx, bandH), seamBlend with { A = t * t * 0.88f }, true);
+                }
+            }
+
+            // Blend top edge of sector toward NextTheme
+            if (s.NextTheme is { } next)
+            {
+                Color seamBlend = GetSeamAtmosphereColor(s.Theme).Lerp(GetSeamAtmosphereColor(next), 0.5f);
+                for (int i = 0; i < bands; i++)
+                {
+                    float t = 1f - (i / (float)bands);
+                    DrawRect(new Rect2(0f, y0 + i * bandH, _level.WidthPx, bandH), seamBlend with { A = t * t * 0.88f }, true);
+                }
+            }
+        }
+
+        private void DrawEntryGatewayAndCampProps(SectorMetaData s, float y0, float h)
+        {
+            float yBot = y0 + h;
+
+            if (s.SectorIndex == 0)
+            {
+                if (_tex.JungleProps is not null)
+                {
+                    // Explorer Camp Tent flush on Starting Camp floor E (yBot - 24), cropped cleanly at x=102 to exclude neighbor flag sprite
+                    DrawTextureRectRegion(_tex.JungleProps, new Rect2(166f, yBot - 70f, 54f, 46f), new Rect2(8f, 329f, 94f, 86f), new Color(0.92f, 0.90f, 0.88f, 0.92f));
+                    DrawTextureRectRegion(_tex.JungleProps, new Rect2(442f, yBot - 62f, 12f, 38f), new Rect2(165f, 325f, 17f, 59f));
+                    DrawCircle(new Vector2(448f, yBot - 52f), 16f, new Color(1.0f, 0.78f, 0.28f, 0.16f));
+                }
+                DrawGatePlaque(s.Theme, new Vector2(320f, yBot - 82f), $"CHẶNG 1 · {s.DisplayTitle.ToUpperInvariant()}");
+                return;
+            }
+
+            if (s.Theme == SectorTheme.Temple && _tex.TempleSheet is not null)
+            {
+                // Temple Grand Portal Archway resting on Gate E (yBot - 18)
+                DrawTextureRectRegion(_tex.TempleSheet, new Rect2(320f - 42f, yBot - 114f, 84f, 96f), new Rect2(0f, 120f, 108f, 136f), new Color(0.95f, 0.90f, 0.82f, 0.95f));
+                DrawCircle(new Vector2(268f, yBot - 44f), 14f, new Color(1.0f, 0.68f, 0.22f, 0.24f));
+                DrawCircle(new Vector2(372f, yBot - 44f), 14f, new Color(1.0f, 0.68f, 0.22f, 0.24f));
+                if (_tex.JungleProps is not null)
+                {
+                    DrawTextureRectRegion(_tex.JungleProps, new Rect2(262f, yBot - 56f, 11f, 38f), new Rect2(165f, 325f, 17f, 59f));
+                    DrawTextureRectRegion(_tex.JungleProps, new Rect2(367f, yBot - 56f, 11f, 38f), new Rect2(165f, 325f, 17f, 59f));
+                }
+                DrawGatePlaque(s.Theme, new Vector2(320f, yBot - 124f), "CHẶNG 3 · ĐỀN CỔ — ĐỈNH TRANH BẢO VẬT");
             }
             else
             {
-                var colDark = new Color(0.24f, 0.14f, 0.19f, 0.55f);
-                var colGold = new Color(0.85f, 0.68f, 0.28f, 0.20f);
-                foreach (float px in new[] { 94f, 246f, 366f, 518f })
+                if (_tex.CastleGrey is not null)
+                    DrawTextureRectRegion(_tex.CastleGrey, new Rect2(320f - 32f, yBot - 88f, 64f, 70f), new Rect2(292f, 380f, 62f, 74f), new Color(0.85f, 0.88f, 0.95f, 0.88f));
+                if (_tex.JungleProps is not null)
                 {
-                    DrawRect(new Rect2(px, y0 + 48f, 28f, h - 80f), colDark, true);
-                    DrawLine(new Vector2(px + 6f, y0 + 56f), new Vector2(px + 6f, y0 + h - 48f), colGold, 1f);
+                    DrawTextureRectRegion(_tex.JungleProps, new Rect2(270f, yBot - 54f, 11f, 36f), new Rect2(165f, 325f, 17f, 59f));
+                    DrawTextureRectRegion(_tex.JungleProps, new Rect2(359f, yBot - 54f, 11f, 36f), new Rect2(165f, 325f, 17f, 59f));
+                    DrawCircle(new Vector2(275f, yBot - 44f), 14f, new Color(0.98f, 0.82f, 0.35f, 0.18f));
+                    DrawCircle(new Vector2(364f, yBot - 44f), 14f, new Color(0.98f, 0.82f, 0.35f, 0.18f));
                 }
-                // Summit altar frame behind GoalZone G
-                DrawRect(new Rect2(204f, y0 + 72f, 232f, 220f), new Color(0.27f, 0.16f, 0.21f, 0.28f), true);
-                DrawRect(new Rect2(204f, y0 + 72f, 232f, 220f), colGold, false, 1.5f);
+                DrawGatePlaque(s.Theme, new Vector2(320f, yBot - 98f), $"CHẶNG {s.SectorIndex + 1} · {s.DisplayTitle.ToUpperInvariant()}");
             }
+        }
+
+        private void DrawGatePlaque(SectorTheme theme, Vector2 centerPos, string title)
+        {
+            if (ThemeDB.FallbackFont is null) return;
+            Color borderCol = theme switch
+            {
+                SectorTheme.Forest => new Color("99e550"),
+                SectorTheme.Mountain => new Color("639bff"),
+                _ => new Color("ffd166"),
+            };
+            Rect2 plaque = new(centerPos.X - 118f, centerPos.Y - 9f, 236f, 16f);
+            DrawRect(plaque, new Color(0.04f, 0.06f, 0.10f, 0.78f), true);
+            DrawRect(plaque, borderCol with { A = 0.75f }, false, 1.0f);
+            DrawString(ThemeDB.FallbackFont, new Vector2(plaque.Position.X, plaque.Position.Y + 11f), title, HorizontalAlignment.Center, plaque.Size.X, 8, borderCol);
+        }
+
+        private void DrawPlatformDecorProps(Rect2 rect, bool isWallOrCeil, SurfaceKind surface, string? tag, SectorTheme theme)
+        {
+            if (isWallOrCeil)
+            {
+                if (theme == SectorTheme.Temple && _tex.TempleSheet is not null && (tag is "W_L" or "W_R" or "W_MID" or "W_MID2"))
+                    DrawTextureRectRegion(_tex.TempleSheet, new Rect2(rect.Position.X - 4f, rect.Position.Y + 12f, 24f, 40f), new Rect2(401f, 148f, 47f, 76f), new Color(0.88f, 0.92f, 0.82f, 0.85f));
+                return;
+            }
+
+            bool isRest = tag is "R" or "R1" or "R2" or "R3";
+            if (theme == SectorTheme.Forest)
+            {
+                if (isRest && _tex.JungleBridge is not null)
+                    DrawTextureRectRegion(_tex.JungleBridge, new Rect2(rect.Position.X + 4f, rect.Position.Y - 22f, rect.Size.X - 8f, 26f), new Rect2(2f, 24f, 183f, 49f), new Color(0.95f, 0.92f, 0.86f, 0.85f));
+                else if (_tex.JungleProps is not null && rect.Size.X >= 100f && tag != "E")
+                    DrawTextureRectRegion(_tex.JungleProps, new Rect2(rect.Position.X + 6f, rect.Position.Y - 16f, 22f, 18f), new Rect2(66f, 68f, 58f, 52f), new Color(0.85f, 0.92f, 0.82f, 0.72f));
+            }
+            else if (theme == SectorTheme.Mountain)
+            {
+                if (surface == SurfaceKind.Slick && _tex.CaveCrystals is not null)
+                {
+                    DrawTextureRectRegion(_tex.CaveCrystals, new Rect2(rect.Position.X + 4f, rect.Position.Y - 18f, 22f, 20f), new Rect2(0f, 0f, 82f, 64f), new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                    DrawTextureRectRegion(_tex.CaveCrystals, new Rect2(rect.End.X - 24f, rect.Position.Y - 16f, 20f, 18f), new Rect2(106f, 0f, 64f, 64f), new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                }
+                else if (isRest && _tex.JungleProps is not null)
+                {
+                    DrawTextureRectRegion(_tex.JungleProps, new Rect2(rect.Position.X + 8f, rect.Position.Y - 16f, 24f, 18f), new Rect2(196f, 372f, 58f, 43f), new Color(0.88f, 0.95f, 1.0f, 0.78f));
+                }
+            }
+            else if (theme == SectorTheme.Temple && (tag == "G" || isRest) && _tex.JungleProps is not null)
+            {
+                DrawTextureRectRegion(_tex.JungleProps, new Rect2(rect.Position.X + 2f, rect.Position.Y - 26f, 9f, 26f), new Rect2(165f, 325f, 17f, 59f), new Color(1f, 0.92f, 0.72f, 0.85f));
+                DrawTextureRectRegion(_tex.JungleProps, new Rect2(rect.End.X - 11f, rect.Position.Y - 26f, 9f, 26f), new Rect2(165f, 325f, 17f, 59f), new Color(1f, 0.92f, 0.72f, 0.85f));
+                DrawCircle(new Vector2(rect.Position.X + 6f, rect.Position.Y - 20f), 11f, new Color(1.0f, 0.78f, 0.25f, 0.16f));
+                DrawCircle(new Vector2(rect.End.X - 6f, rect.Position.Y - 20f), 11f, new Color(1.0f, 0.78f, 0.25f, 0.16f));
+            }
+        }
+
+        private void DrawOppPlatform(Rect2 rect, SectorTheme theme, SurfaceKind surface, bool isRecoveryF, string? tag)
+        {
+            if (_tex.PlatformKits is not null)
+            {
+                int rowIdx = surface == SurfaceKind.Slick
+                    ? 3
+                    : theme switch
+                    {
+                        SectorTheme.Forest => 0,
+                        SectorTheme.Mountain => 1,
+                        _ => 2,
+                    };
+                float srcY = rowIdx * 38.0f;
+                float srcH = rowIdx == 2 ? 24.0f : (rowIdx == 0 ? 38.0f : 36.0f);
+                float visualH = rowIdx == 2 ? Mathf.Max(rect.Size.Y + 2f, 18f) : Mathf.Max(rect.Size.Y + 7f, 23f);
+
+                DrawRect(new Rect2(rect.Position.X + 3f, rect.Position.Y + 4f, rect.Size.X - 6f, visualH - 2f), new Color(0f, 0f, 0f, 0.30f), true);
+
+                float capW = Mathf.Min(20f, rect.Size.X * 0.32f);
+                float midStart = rect.Position.X + capW;
+                float midEnd = rect.End.X - capW;
+
+                DrawTextureRectRegion(_tex.PlatformKits, new Rect2(rect.Position.X, rect.Position.Y - 1f, capW, visualH), new Rect2(0f, srcY, 32f, srcH));
+
+                const float tileW = 24f;
+                float curX = midStart;
+                while (curX < midEnd - 0.5f)
+                {
+                    float segW = Mathf.Min(tileW, midEnd - curX);
+                    float srcSegW = 32f * (segW / tileW);
+                    DrawTextureRectRegion(_tex.PlatformKits, new Rect2(curX, rect.Position.Y - 1f, segW, visualH), new Rect2(32f, srcY, srcSegW, srcH));
+                    curX += segW;
+                }
+
+                DrawTextureRectRegion(_tex.PlatformKits, new Rect2(midEnd, rect.Position.Y - 1f, capW, visualH), new Rect2(64f, srcY, 32f, srcH));
+            }
+            else
+            {
+                DrawRect(rect, new Color("4a5568"), true);
+            }
+
+            if (surface == SurfaceKind.Slick)
+            {
+                DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("e0fbfc"), 2.0f);
+            }
+            else if (tag == "G")
+            {
+                DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("ffd166"), 2.4f);
+                DrawRect(new Rect2(rect.Position.X, rect.End.Y - 3f, rect.Size.X, 3f), new Color("f4a261"), true);
+            }
+            else if (isRecoveryF)
+            {
+                DrawLine(rect.Position + new Vector2(4f, 0f), new Vector2(rect.End.X - 4f, rect.Position.Y), new Color(0.55f, 0.95f, 0.68f, 0.70f), 1.4f);
+            }
+        }
+
+        private void DrawOppBounceWall(Rect2 rect, SectorTheme theme, string? tag)
+        {
+            if (_tex.WallKits is not null)
+            {
+                int colIdx = theme switch
+                {
+                    SectorTheme.Forest => 0,
+                    SectorTheme.Mountain => 1,
+                    _ => 2,
+                };
+                float srcX = colIdx * 32.0f;
+
+                if (rect.Size.X > rect.Size.Y * 1.5f)
+                {
+                    const float segW = 32f;
+                    for (float x = rect.Position.X; x < rect.End.X - 0.5f; x += segW)
+                    {
+                        float w = Mathf.Min(segW, rect.End.X - x);
+                        DrawTextureRectRegion(_tex.WallKits, new Rect2(x, rect.Position.Y, w, rect.Size.Y), new Rect2(srcX, 0f, 32f * (w / segW), Mathf.Min(64f, rect.Size.Y * 2f)));
+                    }
+                }
+                else
+                {
+                    const float segH = 48f;
+                    for (float y = rect.Position.Y; y < rect.End.Y - 0.5f; y += segH)
+                    {
+                        float h = Mathf.Min(segH, rect.End.Y - y);
+                        DrawTextureRectRegion(_tex.WallKits, new Rect2(rect.Position.X, y, rect.Size.X, h), new Rect2(srcX, 0f, 32f, 64f * (h / segH)));
+                    }
+                }
+            }
+            else
+            {
+                DrawRect(rect, new Color("3a4252"), true);
+            }
+
+            Color edgeCol = theme switch
+            {
+                SectorTheme.Forest => new Color(0.88f, 0.66f, 0.42f, 0.65f),
+                SectorTheme.Mountain => new Color(0.42f, 0.65f, 1.0f, 0.72f),
+                _ => new Color(0.98f, 0.76f, 0.35f, 0.78f),
+            };
+            if (tag is "ROOF_CAP" or "C" or "W" or "W1" or "W2" or "W_L" or "W_R" or "W_MID" or "W_MID2" or "W_MID3_L" or "W_MID3_R")
+                DrawRect(rect, edgeCol, false, 1.4f);
+        }
+
+        private void DrawOuterWallSeamKeystones(SectorTheme theme, float seamY)
+        {
+            Color stoneFill = theme == SectorTheme.Temple ? new Color("8f563b") : new Color("4a5568");
+            Color stoneTrim = theme == SectorTheme.Temple ? new Color("ffd166") : new Color("8ecae6");
+
+            var leftCap = new Rect2(0f, seamY - 14f, 38f, 24f);
+            var rightCap = new Rect2(_level.WidthPx - 38f, seamY - 14f, 38f, 24f);
+            DrawRect(leftCap, stoneFill, true);
+            DrawRect(leftCap, stoneTrim, false, 1.5f);
+            DrawRect(rightCap, stoneFill, true);
+            DrawRect(rightCap, stoneTrim, false, 1.5f);
+        }
+
+        private SectorTheme ThemeAtTileY(float tileY)
+        {
+            foreach (var s in _level.Sectors)
+                if (tileY >= s.TopTileY && tileY < s.TopTileY + s.HeightTiles)
+                    return s.Theme;
+            return SectorTheme.Mountain;
         }
     }
 
     public partial class TrapLayer : Node2D
     {
         private readonly LevelData _level;
-        private readonly Texture2D? _tileset;
-        private TrapSnapshot[] _traps = System.Array.Empty<TrapSnapshot>();
+        private readonly Texture2D? _platformKits;
+        private readonly float _triggerDelay;
+        private TrapSnapshot[] _traps = Array.Empty<TrapSnapshot>();
         private float _clock;
 
-        public TrapLayer(LevelData level, Texture2D? tileset)
+        public TrapLayer(LevelData level, Texture2D? platformKits, float triggerDelay)
         {
             _level = level;
-            _tileset = tileset;
+            _platformKits = platformKits;
+            _triggerDelay = MathF.Max(0.1f, triggerDelay);
+            TextureFilter = TextureFilterEnum.Nearest;
         }
 
         public void Apply(TrapSnapshot[] traps, float dt)
@@ -210,6 +479,23 @@ public static partial class LevelBuilder
             _traps = traps;
             _clock += dt;
             QueueRedraw();
+        }
+
+        private void DrawOppSlab(Rect2 targetRect, Color modulate)
+        {
+            if (_platformKits is not null)
+            {
+                float halfW = targetRect.Size.X * 0.5f;
+                var dstL = new Rect2(targetRect.Position.X, targetRect.Position.Y, halfW, targetRect.Size.Y + 4f);
+                var dstR = new Rect2(targetRect.Position.X + halfW, targetRect.Position.Y, halfW, targetRect.Size.Y + 4f);
+                DrawTextureRectRegion(_platformKits, dstL, new Rect2(0f, 152f, 32f, 24f), modulate);
+                DrawTextureRectRegion(_platformKits, dstR, new Rect2(64f, 152f, 32f, 24f), modulate);
+            }
+            else
+            {
+                DrawRect(targetRect, new Color("7a3628") * modulate, true);
+                DrawRect(targetRect, new Color("ff9f1c") * modulate, false, 1.5f);
+            }
         }
 
         public override void _Draw()
@@ -224,31 +510,29 @@ public static partial class LevelBuilder
                 switch (tr.State)
                 {
                     case TrapState.Ready:
-                        if (_tileset is not null && _tileset.GetWidth() >= 128)
-                            for (int tx = 0; tx < p.W; tx++)
-                                DrawTextureRectRegion(_tileset, new Rect2((p.X + tx) * ts, p.Y * ts, ts, ts), new Rect2(112f, 0f, 16f, 16f));
-                        else
-                            DrawRect(rect, new Color("5a3629"), true);
-                        DrawRect(rect, new Color("d9a066"), false, 1.5f);
-                        DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("ff9f1c"), 2f);
+                        DrawOppSlab(rect, Colors.White);
+                        DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("ff9f1c"), 1.6f);
                         break;
 
                     case TrapState.Triggered:
-                        var shake = new Vector2(Mathf.Sin(_clock * 52f) * 2.2f, Mathf.Cos(_clock * 44f) * 1.1f);
-                        var shRect = new Rect2(rect.Position + shake, rect.Size);
-                        DrawRect(shRect, new Color("e63946").Lerp(new Color("ffd166"), 0.35f + 0.35f * Mathf.Abs(Mathf.Sin(_clock * 18f))), true);
-                        DrawRect(shRect, new Color("ffd166"), false, 1.8f);
+                        float progress = 1f - Mathf.Clamp(tr.Timer / _triggerDelay, 0f, 1f);
+                        float shakeX = Mathf.Sin(_clock * 52f) * (1.2f + progress * 2.4f);
+                        float shakeY = Mathf.Cos(_clock * 44f) * (0.6f + progress * 1.1f);
+                        var shRect = new Rect2(rect.Position + new Vector2(shakeX, shakeY), rect.Size);
+                        Color flashMod = Colors.White.Lerp(new Color("ff595e"), 0.35f + 0.45f * Mathf.Abs(Mathf.Sin(_clock * 20f)));
+                        DrawOppSlab(shRect, flashMod);
+                        DrawRect(new Rect2(shRect.Position.X, shRect.Position.Y - 3f, shRect.Size.X * (1f - progress), 2f), new Color("ffd166"), true);
                         break;
 
                     case TrapState.Collapsed:
-                        DrawRect(rect, new Color(0.55f, 0.35f, 0.32f, 0.14f), true);
-                        DrawRect(rect, new Color(0.85f, 0.55f, 0.45f, 0.32f), false, 1f);
+                        DrawOppSlab(rect, new Color(1f, 0.7f, 0.6f, 0.18f));
+                        DrawRect(rect, new Color(0.95f, 0.60f, 0.45f, 0.35f), false, 1.0f);
                         break;
 
                     case TrapState.Restoring:
                         float pulse = 0.45f + 0.45f * Mathf.Abs(Mathf.Sin(_clock * 24f));
-                        DrawRect(rect, new Color(0.98f, 0.85f, 0.35f, pulse * 0.45f), true);
-                        DrawRect(rect, new Color(0.98f, 0.92f, 0.42f, pulse), false, 1.8f);
+                        DrawOppSlab(rect, new Color(1.0f, 0.92f, 0.55f, pulse));
+                        DrawRect(rect, new Color(0.98f, 0.92f, 0.42f, pulse), false, 1.6f);
                         break;
                 }
             }
@@ -258,7 +542,7 @@ public static partial class LevelBuilder
     public partial class ItemLayer : Node2D
     {
         private readonly Texture2D? _nullifier, _recovery, _lockLeft, _lockRight;
-        private ItemSnapshot[] _items = System.Array.Empty<ItemSnapshot>();
+        private ItemSnapshot[] _items = Array.Empty<ItemSnapshot>();
         private float _clock;
 
         public ItemLayer(Texture2D? n, Texture2D? r, Texture2D? ll, Texture2D? lr)
@@ -267,6 +551,7 @@ public static partial class LevelBuilder
             _recovery = r;
             _lockLeft = ll;
             _lockRight = lr;
+            TextureFilter = TextureFilterEnum.Nearest;
         }
 
         public void Apply(ItemSnapshot[] items, float dt)
@@ -316,6 +601,7 @@ public static partial class LevelBuilder
             _rect = new Rect2(level.Goal.X * ts, level.Goal.Y * ts, level.Goal.W * ts, level.Goal.H * ts);
             _versus = versus;
             _elixir = elixir;
+            TextureFilter = TextureFilterEnum.Nearest;
         }
 
         public void Apply(MatchSnapshot s, float dt)

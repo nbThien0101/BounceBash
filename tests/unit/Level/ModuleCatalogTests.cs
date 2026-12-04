@@ -54,6 +54,17 @@ public class ModuleCatalogTests
         _out.WriteLine($"{moduleId} NavGraph path: {(path is null ? "NULL" : string.Join(" -> ", path))}");
         Assert.NotNull(path);
         Assert.Empty(unreachable);
+        Assert.DoesNotContain(level.Platforms, p => p.Tag is "X_MID" or "X_L" or "X_R");
+        if (moduleId is "Forest0" or "Mountain0" or "Mountain1")
+        {
+            var exit = Assert.Single(level.Platforms, p => p.Tag == "EXIT");
+            Assert.True(exit.X + exit.W * 0.5f < 15f, $"{moduleId} EXIT should be off-center left.");
+        }
+        else if (moduleId == "Forest1")
+        {
+            var exit = Assert.Single(level.Platforms, p => p.Tag == "EXIT");
+            Assert.True(exit.X + exit.W * 0.5f > 25f, "Forest1 EXIT should be off-center right.");
+        }
     }
 
     [Theory]
@@ -66,6 +77,13 @@ public class ModuleCatalogTests
         Assert.Equal(640f, level.WidthPx);
         Assert.Equal(3840f, level.HeightPx);
         Assert.Equal(3, level.Sectors.Count);
+        Assert.DoesNotContain(level.Platforms, p => p.Tag is "X_MID" or "X_L" or "X_R");
+        Assert.Null(level.Sectors[0].PreviousTheme);
+        Assert.Equal(level.Sectors[1].Theme, level.Sectors[0].NextTheme);
+        Assert.Equal(level.Sectors[0].Theme, level.Sectors[1].PreviousTheme);
+        Assert.Equal(level.Sectors[2].Theme, level.Sectors[1].NextTheme);
+        Assert.Equal(level.Sectors[1].Theme, level.Sectors[2].PreviousTheme);
+        Assert.Null(level.Sectors[2].NextTheme);
 
         var t = Tuning.GddPreset();
         var unreachable = LevelValidator.FindUnreachable(level, t);

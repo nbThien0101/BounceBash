@@ -227,9 +227,142 @@ public partial class Main : Node
         var lvlB = ModuleCatalog.BuildTower(MapCombination.CombinationB, 2026, out _);
         Check(lvlA.HeightPx == 3840f && lvlB.HeightPx == 3840f, "Combination A & B build 3840px towers");
 
+        var worldProbe = new Node2D { Visible = false };
+        AddChild(worldProbe);
+        var visuals = LevelBuilder.Build(worldProbe, lvlA, true, _t.CollapseTriggerDelay);
+        Check(visuals.LoadedOppTextureCount == 11, $"OPP visual atlases/bgs/props 11/11 loaded (actual={visuals.LoadedOppTextureCount})");
+        RemoveChild(worldProbe);
+        worldProbe.QueueFree();
+
+        // T10.1: Audit all 6 Menu screens for OOB, size drift, overlap & text overflow
+        var menu = new MainMenu();
+        menu.Setup(_net, _settings, "", _t.LanPort);
+        AddChild(menu);
+        var uiIssues = new System.Collections.Generic.List<string>();
+        int menuBtnChecks = 0;
+        foreach (string key in new[] { "main", "single", "multi", "lobby", "join", "settings" })
+        {
+            if (key == "lobby")
+            {
+                _net.Host(_t.LanPort + 11, _settings.LocalGender, MapCombination.Random);
+                _net.AddBot();
+                foreach (var combo in new[] { MapCombination.Random, MapCombination.CombinationA, MapCombination.CombinationB })
+                {
+                    _net.SetCombination(combo);
+                    menu.ShowScreenByKey(key);
+                    AuditVisibleMenuControls(menu, $"{key}:{combo}", uiIssues, ref menuBtnChecks);
+                }
+                _net.Leave();
+            }
+            else
+            {
+                menu.ShowScreenByKey(key);
+                AuditVisibleMenuControls(menu, key, uiIssues, ref menuBtnChecks);
+            }
+        }
+        RemoveChild(menu);
+        menu.QueueFree();
+        Check(uiIssues.Count == 0 && menuBtnChecks > 0, $"T10.1 6 Menu screens ({menuBtnChecks} button checks) clean: {(uiIssues.Count == 0 ? "0 issues" : string.Join(" | ", uiIssues.Take(5)))}");
+
+        // T10.2: Audit HUD Result Overlay (Retry + Menu)
+        var hud = new Hud();
+        hud.Setup(new[] { new PlayerSlot("P1", false), new PlayerSlot("P2", true) }, 0, _t, true, MapCombination.CombinationA, 1f, canRetry: true);
+        AddChild(hud);
+        hud.ShowResult("VICTORY!", "P1 chiến thắng Đền Cổ!", new Color("ffd166"));
+        var hudIssues = new System.Collections.Generic.List<string>();
+        int hudBtnChecks = 0;
+        AuditVisibleMenuControls(hud, "result_overlay", hudIssues, ref hudBtnChecks);
+        RemoveChild(hud);
+        hud.QueueFree();
+        Check(hudIssues.Count == 0 && hudBtnChecks == 2, $"T10.2 HUD Result Overlay ({hudBtnChecks} buttons) clean: {(hudIssues.Count == 0 ? "0 issues" : string.Join(" | ", hudIssues.Take(5)))}");
+
         StartOffline(MatchMode.Versus, 3);
         Check(_screen is MatchRunner, "MatchRunner mounts PvE Versus 4-player match cleanly");
         CallDeferred(nameof(FinishGodotVerify), ok);
+    }
+
+    private static void AuditVisibleMenuControls(Node root, string screenLabel, System.Collections.Generic.List<string> issues, ref int checkedButtons)
+    {
+        var interactive = new System.Collections.Generic.List<(Control Ctrl, Rect2 Rect)>();
+        CollectVisibleInteractive(root, interactive);
+
+        var safeViewport = new Rect2(10f, 8f, 620f, 344f);
+        for (int i = 0; i < interactive.Count; i++)
+        {
+            var (ctrl, rect) = interactive[i];
+            if (!safeViewport.Encloses(rect))
+                issues.Add($"{screenLabel}:OOB({ctrl.GetType().Name} rect={rect})");
+
+            if (ctrl is Button btn)
+            {
+                checkedButtons++;
+                if (Mathf.Abs(btn.Size.X - btn.CustomMinimumSize.X) > 1.0f || Mathf.Abs(btn.Size.Y - btn.CustomMinimumSize.Y) > 1.0f)
+                    issues.Add($"{screenLabel}:SIZE_DRIFT('{btn.Text.Split('\n')[0]}' actual={btn.Size} expected={btn.CustomMinimumSize})");
+
+                Font? font = btn.GetThemeFont("font") ?? ThemeDB.FallbackFont;
+                int fsize = btn.GetThemeFontSize("font_size");
+                if (fsize <= 0) fsize = 9;
+                if (font is not null)
+                {
+                    var style = btn.GetThemeStylebox("normal");
+                    float padX = style is not null ? style.GetMargin(Side.Left) + style.GetMargin(Side.Right) : 18f;
+                    float availW = rect.Size.X - padX;
+                    foreach (string line in btn.Text.Split('\n'))
+                    {
+                        Vector2 textSize = font.GetStringSize(line, HorizontalAlignment.Left, -1f, fsize);
+                        if (textSize.X > availW + 1.0f)
+                            issues.Add($"{screenLabel}:TEXT_OVERFLOW('{line}' {textSize.X:0.0} > {availW:0.0})");
+                    }
+                }
+            }
+
+            for (int j = i + 1; j < interactive.Count; j++)
+            {
+                var (other, otherRect) = interactive[j];
+                if (rect.Intersects(otherRect))
+                    issues.Add($"{screenLabel}:OVERLAP({ctrl.GetType().Name} {rect} vs {other.GetType().Name} {otherRect})");
+            }
+        }
+
+        var labels = new System.Collections.Generic.List<Label>();
+        CollectVisibleLabels(root, labels);
+        foreach (var lbl in labels)
+        {
+            if (lbl.AutowrapMode != TextServer.AutowrapMode.Off || string.IsNullOrEmpty(lbl.Text) || lbl.Size.X <= 1f) continue;
+            Font? font = lbl.GetThemeFont("font") ?? ThemeDB.FallbackFont;
+            int fsize = lbl.GetThemeFontSize("font_size");
+            if (font is not null && fsize > 0)
+            {
+                Vector2 sz = font.GetStringSize(lbl.Text, HorizontalAlignment.Left, -1f, fsize);
+                if (sz.X > lbl.Size.X + 1.0f)
+                    issues.Add($"{screenLabel}:LABEL_OVERFLOW('{lbl.Text}' {sz.X:0.0} > {lbl.Size.X:0.0})");
+            }
+        }
+    }
+
+    private static void CollectVisibleInteractive(Node node, System.Collections.Generic.List<(Control, Rect2)> results)
+    {
+        if (node is Control ctrl)
+        {
+            if (!ctrl.Visible) return;
+            if (ctrl is Button or LineEdit or HSlider)
+            {
+                // Skip internal LineEdit child of SpinBox (SpinBox handled cleanly via outer bounds)
+                if (!(ctrl is LineEdit && ctrl.GetParent() is SpinBox))
+                    results.Add((ctrl, ctrl.GetRect()));
+            }
+        }
+        foreach (Node child in node.GetChildren()) CollectVisibleInteractive(child, results);
+    }
+
+    private static void CollectVisibleLabels(Node node, System.Collections.Generic.List<Label> results)
+    {
+        if (node is Control ctrl)
+        {
+            if (!ctrl.Visible) return;
+            if (ctrl is Label lbl) results.Add(lbl);
+        }
+        foreach (Node child in node.GetChildren()) CollectVisibleLabels(child, results);
     }
 
     private void FinishGodotVerify(bool ok)

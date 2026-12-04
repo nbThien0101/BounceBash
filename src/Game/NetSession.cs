@@ -36,7 +36,7 @@ public partial class NetSession : Node
     public event Action<string>? Failed;
     public event Action<long[], CharacterGender[], MapCombination, int>? MatchStarted;
     public event Action<byte[]>? SnapshotReceived;
-    public event Action<CoreEvent[]>? EventsReceived;
+    public event Action<int, CoreEvent[]>? EventsReceived;
     public event Action<long>? PeerLeft;
     public event Action? HostLost;
 
@@ -298,7 +298,11 @@ public partial class NetSession : Node
     [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable, TransferChannel = 3)]
     private void ReceiveEvents(byte[] data)
     {
-        try { EventsReceived?.Invoke(MatchSnapshot.DeserializeEvents(data)); }
+        try
+        {
+            var events = MatchSnapshot.DeserializeEvents(data, out int tick);
+            EventsReceived?.Invoke(tick, events);
+        }
         catch { /* ignore malformed batch */ }
     }
 
