@@ -8,6 +8,7 @@ using BounceBash.Core;
 using BounceBash.Gameplay;
 using BounceBash.Level;
 using BounceBash.Player;
+using BounceBash.UI;
 using Godot;
 
 namespace BounceBash.QA;
@@ -74,6 +75,8 @@ public partial class TempleQaSuite : Node2D
             Test6_RespawnDelayZeroAndGhostAndCameraHwm();
             Test7_Tv1ForestModulesAndAntiElevatorRespawn();
             Test8_Tv2MountainModulesAndAudioEngine();
+            Test9_FullThreeSectorSeamlessTowerClimbs();
+            Test10_MenuUiLayoutNoOverlapNoOverflow();
         }
         catch (Exception ex)
         {
@@ -587,6 +590,225 @@ public partial class TempleQaSuite : Node2D
                 "T8.5 [TV2] AudioManager cooldown suppresses rapid collision SFX spam",
                 $"suppressedDelta={audio.SuppressedSpamCount - suppressedBefore}");
             audio.StopMusic();
+        }
+    }
+
+    private bool SimulateFullThreeSectorClimb(MapCombination combo, int seed, out Vector2 bestPos)
+    {
+        _map.BuildTower(seed, combo);
+        _goalZone.ConfigureGoalPedestal(_map.GoalZonePosition);
+        ClearPlayers();
+
+        var bot = SpawnTestPlayer(1, _map.SpawnPositions[1], isBot: true);
+        var botCtrl = new BotController(bot, _map, _goalZone, seed);
+
+        const float dt = 1f / 60f;
+        bool reachedGoal = false;
+        for (int tick = 0; tick < 6000; tick++) // up to 100s full 3-sector ascent
+        {
+            botCtrl.StepBot(dt, [bot]);
+            bot.SimulateTick(dt, true, [bot]);
+            if (_goalZone.ZoneBoundsGlobal.HasPoint(bot.GlobalPosition + new Vector2(0f, -12f)))
+            {
+                reachedGoal = true;
+                break;
+            }
+        }
+
+        bestPos = new Vector2(bot.GlobalPosition.X, bot.BestAltitudeReached);
+        return reachedGoal;
+    }
+
+    private void Test9_FullThreeSectorSeamlessTowerClimbs()
+    {
+        bool comboA = SimulateFullThreeSectorClimb(MapCombination.CombinationA_JungleThenRock, 20261221, out Vector2 posA);
+        AssertTrue(comboA,
+            "T9.1 [SEAM] Full 3-sector Combination A (Forest0 -> Seam1 -> Mountain1 -> Seam2 -> Temple GoalZone) passes!",
+            $"bestPos=({posA.X:0},{posA.Y:0})");
+
+        bool comboB = SimulateFullThreeSectorClimb(MapCombination.CombinationB_RockThenJungle, 20261222, out Vector2 posB);
+        AssertTrue(comboB,
+            "T9.2 [SEAM] Full 3-sector Combination B (Mountain0 -> Seam1 -> Forest1 -> Seam2 -> Temple GoalZone) passes!",
+            $"bestPos=({posB.X:0},{posB.Y:0})");
+    }
+
+    private void Test10_MenuUiLayoutNoOverlapNoOverflow()
+    {
+        var menu = new MainMenuUI { Name = "QaMenuUi" };
+        AddChild(menu);
+
+        string[] screens = ["main", "single", "multi", "lobby", "join", "settings"];
+        var issues = new List<string>();
+        int checkedButtons = 0;
+
+        foreach (string key in screens)
+        {
+            if (key == "lobby")
+            {
+                // Verify all 3 combo button text lengths + full 4-slot lobby
+                GameSession.Instance.Slots[1].IsOccupied = true;
+                GameSession.Instance.Slots[1].IsBot = true;
+                foreach (var combo in new[] { MapCombination.Random, MapCombination.CombinationA_JungleThenRock, MapCombination.CombinationB_RockThenJungle })
+                {
+                    GameSession.Instance.SelectedCombination = combo;
+                    menu.ShowScreenByKey(key);
+                    AuditVisibleMenuControls(menu, $"{key}:{combo}", issues, ref checkedButtons);
+                }
+            }
+            else if (key == "settings")
+            {
+                foreach (var gender in new[] { CharacterGender.Male, CharacterGender.Female })
+                {
+                    GameSession.Instance.Slots[0].Gender = gender;
+                    menu.ShowScreenByKey(key);
+                    AuditVisibleMenuControls(menu, $"{key}:{gender}", issues, ref checkedButtons);
+                }
+            }
+            else
+            {
+                menu.ShowScreenByKey(key);
+                AuditVisibleMenuControls(menu, key, issues, ref checkedButtons);
+            }
+        }
+
+        RemoveChild(menu);
+        menu.QueueFree();
+
+        AssertTrue(issues.Count == 0,
+            $"T10.1 [UI] All 6 Menu screens ({checkedButtons} button checks) have ZERO overlaps, ZERO size drift, ZERO OOB, and ZERO text clipping!",
+            issues.Count == 0 ? "all clean" : string.Join(" | ", issues.Take(6)));
+
+        // Also audit GameHud Victory/Result Overlay buttons + Menu non-wrapping single-line Labels
+        var hud = new GameHud { Name = "QaHudUi" };
+        AddChild(hud);
+        hud.ShowMatchResult("VICTORY!", "P1 chiến thắng Đền Cổ!", new Color("ffd166"));
+        var hudIssues = new List<string>();
+        int hudButtons = 0;
+        AuditVisibleMenuControls(hud, "result_overlay", hudIssues, ref hudButtons);
+        RemoveChild(hud);
+        hud.QueueFree();
+
+        AssertTrue(hudIssues.Count == 0 && hudButtons == 2,
+            $"T10.2 [UI] GameHud Result Overlay ({hudButtons} buttons) has ZERO overlaps, ZERO size drift, and ZERO text clipping!",
+            hudIssues.Count == 0 ? "all clean" : string.Join(" | ", hudIssues.Take(6)));
+    }
+
+    private static void AuditVisibleMenuControls(Node root, string screenLabel, List<string> issues, ref int checkedButtons)
+    {
+        var interactive = new List<(Control Ctrl, Rect2 Rect)>();
+        CollectVisibleInteractive(root, interactive);
+
+        Rect2 safeViewport = new(10f, 8f, 620f, 344f);
+        for (int i = 0; i < interactive.Count; i++)
+        {
+            var (ctrl, rect) = interactive[i];
+            if (!safeViewport.Encloses(rect))
+            {
+                issues.Add($"{screenLabel}:OOB({ctrl.GetType().Name} '{(ctrl is Button b ? b.Text.Replace('\n', ' ') : ctrl.Name)}' rect={rect})");
+            }
+
+            if (ctrl is Button btn)
+            {
+                checkedButtons++;
+                if (Mathf.Abs(btn.Size.X - btn.CustomMinimumSize.X) > 1.0f ||
+                    Mathf.Abs(btn.Size.Y - btn.CustomMinimumSize.Y) > 1.0f)
+                {
+                    issues.Add($"{screenLabel}:SIZE_DRIFT('{DescribeControl(btn)}' actual={btn.Size} expected={btn.CustomMinimumSize})");
+                }
+                Font? font = btn.GetThemeFont("font") ?? ThemeDB.FallbackFont;
+                int fsize = btn.GetThemeFontSize("font_size");
+                if (fsize <= 0)
+                {
+                    fsize = 9;
+                }
+                if (font != null)
+                {
+                    var style = btn.GetThemeStylebox("normal");
+                    float padX = style != null
+                        ? style.GetMargin(Side.Left) + style.GetMargin(Side.Right)
+                        : 18f;
+                    float availW = rect.Size.X - padX;
+                    string[] lines = btn.Text.Split('\n');
+                    foreach (string line in lines)
+                    {
+                        Vector2 textSize = font.GetStringSize(line, HorizontalAlignment.Left, -1f, fsize);
+                        if (textSize.X > availW + 1.0f)
+                        {
+                            issues.Add($"{screenLabel}:TEXT_OVERFLOW('{line}' textW={textSize.X:0.0} > availW={availW:0.0})");
+                        }
+                    }
+                }
+            }
+
+            for (int j = i + 1; j < interactive.Count; j++)
+            {
+                var (other, otherRect) = interactive[j];
+                if (rect.Intersects(otherRect))
+                {
+                    issues.Add($"{screenLabel}:OVERLAP('{DescribeControl(ctrl)}' {rect} vs '{DescribeControl(other)}' {otherRect})");
+                }
+            }
+        }
+
+        // Also check single-line labels with explicit width boxes (footer hint, lobby slot names, etc.)
+        var labels = new List<Label>();
+        CollectVisibleLabels(root, labels);
+        foreach (var lbl in labels)
+        {
+            if (lbl.AutowrapMode != TextServer.AutowrapMode.Off || string.IsNullOrEmpty(lbl.Text) || lbl.Size.X <= 1f)
+            {
+                continue;
+            }
+            Font? font = lbl.GetThemeFont("font") ?? ThemeDB.FallbackFont;
+            int fsize = lbl.GetThemeFontSize("font_size");
+            if (font != null && fsize > 0)
+            {
+                Vector2 sz = font.GetStringSize(lbl.Text, HorizontalAlignment.Left, -1f, fsize);
+                if (sz.X > lbl.Size.X + 1.0f)
+                {
+                    issues.Add($"{screenLabel}:LABEL_OVERFLOW('{lbl.Text}' textW={sz.X:0.0} > boxW={lbl.Size.X:0.0})");
+                }
+            }
+        }
+    }
+
+    private static void CollectVisibleLabels(Node node, List<Label> results)
+    {
+        if (node is Control ctrl)
+        {
+            if (!ctrl.Visible)
+            {
+                return;
+            }
+            if (ctrl is Label lbl)
+            {
+                results.Add(lbl);
+            }
+        }
+        foreach (Node child in node.GetChildren())
+        {
+            CollectVisibleLabels(child, results);
+        }
+    }
+
+    private static string DescribeControl(Control c) => c is Button b ? b.Text.Split('\n')[0] : c.GetType().Name;
+
+    private static void CollectVisibleInteractive(Node node, List<(Control, Rect2)> results)
+    {
+        if (node is Control ctrl)
+        {
+            if (!ctrl.Visible)
+            {
+                return;
+            }
+            if (ctrl is Button or LineEdit or HSlider)
+            {
+                results.Add((ctrl, ctrl.GetRect()));
+            }
+        }
+        foreach (Node child in node.GetChildren())
+        {
+            CollectVisibleInteractive(child, results);
         }
     }
 }

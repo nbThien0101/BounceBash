@@ -21,8 +21,6 @@ public readonly record struct ItemAnchorCandidate(
 
 /// <summary>
 /// Directed Navigation Graph Node for Bot AI (GDD v1.0.1 Section 1.2.6 & ASS2 Section 8).
-/// Every node represents a valid landing platform anchor on the sector; bots navigate
-/// using only legal PlayerController inputs (walk/jump/wall-bounce), never teleporting.
 /// </summary>
 public readonly record struct SectorNavNode(
     string NodeId,
@@ -39,16 +37,15 @@ public readonly record struct SectorNavEdge(
     string FromNodeId,
     string ToNodeId,
     NavEdgeAction Action,
-    int JumpDirection,      // -1 = Left, +1 = Right (never 0 per GDD v1.0.1 D-08)
-    float RecommendedCharge,// 0.15 .. 1.0 target charge ratio
+    int JumpDirection,
+    float RecommendedCharge,
     float Cost,
     float TakeoffOffsetX = 0f);
 
 /// <summary>
-/// Represents one vertical Sector module in the 3-sector match structure (GDD Section 1.4.1-1.4.5).
-/// Standardized dimensions: 640px wide x 720px tall (2 viewport heights per sector).
-/// Standardized Entry (bottom X = 320) and Exit (top X = 320) so modules can be swapped
-/// in Combination A (Jungle0 -> Rock1 -> Temple) or Combination B (Rock0 -> Jungle1 -> Temple).
+/// Represents one vertical Sector module in the 3-sector match structure (GDD v1.0.1 Section 1.4.1-1.4.5).
+/// Renders distinct biome art using authentic CC0 Open Pixel Project (OPP) tilesets & props
+/// paired with atmospheric pixel-art vertical backgrounds and seamless inter-sector transition gates.
 /// </summary>
 public partial class SectorModule : Node2D
 {
@@ -57,13 +54,15 @@ public partial class SectorModule : Node2D
     public const float OuterWallThickness = 32.0f;
 
     public string ModuleId { get; set; } = "Jungle_Tier0";
-    public string DisplayTitle { get; set; } = "A1 · Rừng - Lối rễ (Nhập môn)";
+    public string DisplayTitle { get; set; } = "Rừng0 · Lối rễ (Nhập môn)";
     public SectorTheme Theme { get; set; } = SectorTheme.Jungle;
-    public int DifficultyTier { get; set; } // 0 = Sector 1, 1 = Sector 2, 2 = Sector 3 (Temple)
+    public SectorTheme? PreviousSectorTheme { get; set; }
+    public SectorTheme? NextSectorTheme { get; set; }
+    public int DifficultyTier { get; set; }
     public int SectorIndex { get; set; }
 
-    public Vector2 EntryLocal => new(SectorWidth * 0.5f, -24.0f);
-    public Vector2 ExitLocal => new(SectorWidth * 0.5f, -SectorHeight + 24.0f);
+    public Vector2 EntryLocal => new(SectorWidth * 0.5f, -18.0f);
+    public Vector2 ExitLocal => new(SectorWidth * 0.5f, -SectorHeight);
 
     public List<PlatformCandidate> RespawnPlatforms { get; } = [];
     public List<ItemAnchorCandidate> ItemAnchors { get; } = [];
@@ -75,14 +74,40 @@ public partial class SectorModule : Node2D
     public float RoofCapTopGlobalY { get; private set; }
 
     private readonly List<(Rect2 Rect, bool IsBounceWall, PlatformSurfaceType Surface, bool IsRecoveryF, string? Tag)> _geometryBlocks = [];
-    private Texture2D? _tilesetTexture;
+
+    private Texture2D? _bgTexture;
+    private Texture2D? _platformKitAtlas;
+    private Texture2D? _wallKitAtlas;
+    private Texture2D? _oppJungleProps;
+    private Texture2D? _oppJungleBridge;
+    private Texture2D? _oppCaveCrystals;
+    private Texture2D? _oppTempleSheet;
+    private Texture2D? _oppCastleGrey;
 
     public override void _Ready()
     {
-        if (ResourceLoader.Exists("res://Assets/Sprites/Tilesets/sector_tileset.png"))
+        TextureFilter = TextureFilterEnum.Nearest;
+
+        string bgPath = Theme switch
         {
-            _tilesetTexture = GD.Load<Texture2D>("res://Assets/Sprites/Tilesets/sector_tileset.png");
-        }
+            SectorTheme.Jungle => "res://Assets/Sprites/Backgrounds/bg_jungle.png",
+            SectorTheme.Rock => "res://Assets/Sprites/Backgrounds/bg_mountain.png",
+            _ => "res://Assets/Sprites/Backgrounds/bg_temple.png"
+        };
+        _bgTexture = LoadTex(bgPath);
+        _platformKitAtlas = LoadTex("res://Assets/Sprites/Tilesets/opp_platform_kits.png");
+        _wallKitAtlas = LoadTex("res://Assets/Sprites/Tilesets/opp_wall_kits.png");
+        _oppJungleProps = LoadTex("res://Assets/Sprites/Props/OPP/tile_jungle_plants_objects.png");
+        _oppJungleBridge = LoadTex("res://Assets/Sprites/Tilesets/OPP/tile_jungle_bridge.png");
+        _oppCaveCrystals = LoadTex("res://Assets/Sprites/Props/OPP/tile_cave_bg_crystal.png");
+        _oppTempleSheet = LoadTex("res://Assets/Sprites/Tilesets/OPP/tile_temple.png");
+        _oppCastleGrey = LoadTex("res://Assets/Sprites/Tilesets/OPP/tile_castle_grey.png");
+        QueueRedraw();
+    }
+
+    private static Texture2D? LoadTex(string path)
+    {
+        return ResourceLoader.Exists(path) ? GD.Load<Texture2D>(path) : null;
     }
 
     public void AddPlatform(
@@ -220,192 +245,392 @@ public partial class SectorModule : Node2D
             takeoffOffsetX));
     }
 
+    private static Color GetSeamAtmosphereColor(SectorTheme theme) => theme switch
+    {
+        SectorTheme.Jungle => new Color("0e1e18"),
+        SectorTheme.Rock => new Color("151b2b"),
+        SectorTheme.Temple => new Color("1c1219"),
+        _ => new Color("111926")
+    };
+
     public override void _Draw()
     {
-        // 1. Atmospheric background band for this sector (DB32 dark palette so 32x32 characters & P1-P4 tags pop - GDD 1.4.4 / UI-02)
-        Color bgColor = Theme switch
+        // 1. Rich Pixel-Art Vertical Biome Background (320x360 scaled 2x crisp nearest-neighbor -> 640x720)
+        Rect2 fullSectorRect = new(0f, -SectorHeight, SectorWidth, SectorHeight);
+        if (_bgTexture != null)
         {
-            SectorTheme.Jungle => new Color("112318"),
-            SectorTheme.Rock => new Color("161925"),
-            SectorTheme.Temple => new Color("1e131a"),
-            _ => new Color("111926")
-        };
-        DrawRect(new Rect2(0f, -SectorHeight, SectorWidth, SectorHeight), bgColor, true);
-
-        // Subtle decorative background props per theme (strictly behind geometry, never occluding feet/edges - GDD 1.4.3 / AS-02)
-        if (Theme == SectorTheme.Temple)
-        {
-            DrawTempleBackgroundSilhouettes();
-        }
-        else if (Theme == SectorTheme.Jungle)
-        {
-            DrawJungleBackgroundSilhouettes();
+            DrawTextureRect(_bgTexture, fullSectorRect, false);
         }
         else
         {
-            DrawMountainBackgroundSilhouettes();
+            DrawRect(fullSectorRect, GetSeamAtmosphereColor(Theme), true);
         }
 
-        // Sector header watermark
-        if (ThemeDB.FallbackFont != null)
-        {
-            DrawString(
-                ThemeDB.FallbackFont,
-                new Vector2(44f, -SectorHeight + 24f),
-                $"SECTOR {SectorIndex + 1}: {DisplayTitle.ToUpperInvariant()}",
-                HorizontalAlignment.Left,
-                -1f,
-                10,
-                new Color(0.88f, 0.90f, 0.94f, 0.42f));
-        }
+        // 2. Seamless Atmospheric Crossfade Bands at Top & Bottom Sector Seams (eliminates harsh color cuts!)
+        DrawSeamlessBiomeTransitions();
 
-        // 2. Draw all platforms and bounce walls using DB32 16x16 tileset + crisp readability trims
-        int themeBaseCol = Theme switch
-        {
-            SectorTheme.Jungle => 0,
-            SectorTheme.Rock => 2,
-            SectorTheme.Temple => 4,
-            _ => 0
-        };
+        // 3. Biome Entry Gateway / Starting Camp Architecture (strictly behind platforms & players!)
+        DrawEntryGatewayAndCampProps();
 
-        foreach (var (rect, isBounceWall, surface, isRecoveryF, _) in _geometryBlocks)
+        // 4. Biome-specific Background Platform Props (Bridge railings, Crystals, Ferns, Temple Ivy)
+        DrawPlatformDecorProps();
+
+        // 5. Render All Platforms & Bounce Walls using authentic CC0 OPP 3-Slice Kits!
+        foreach (var (rect, isBounceWall, surface, isRecoveryF, tag) in _geometryBlocks)
         {
-            if (_tilesetTexture != null)
+            if (isBounceWall)
             {
-                // Use dedicated Col 6 tile for Low-Friction L ledges if tileset has 8 columns (128x16)
-                int colIdx = (!isBounceWall && surface == PlatformSurfaceType.LowFrictionL && _tilesetTexture.GetWidth() >= 112)
-                    ? 6
-                    : themeBaseCol + (isBounceWall ? 1 : 0);
-                Rect2 srcRect = new(colIdx * 16, 0, 16, 16);
+                DrawOppBounceWall(rect, tag);
+            }
+            else
+            {
+                DrawOppPlatform(rect, surface, isRecoveryF, tag);
+            }
+        }
 
-                int tilesX = Mathf.Max(1, Mathf.RoundToInt(rect.Size.X / 16f));
-                int tilesY = Mathf.Max(1, Mathf.RoundToInt(rect.Size.Y / 16f));
-                for (int ty = 0; ty < tilesY; ty++)
+        // 6. Clean Carved Seam Stone Keystone Cap on outer walls at y = 0 for Sector 2 & Sector 3
+        if (SectorIndex > 0)
+        {
+            DrawOuterWallSeamKeystones();
+        }
+    }
+
+    private void DrawSeamlessBiomeTransitions()
+    {
+        // Blend bottom edge (y = -72..0) from PreviousSectorTheme into this sector
+        if (PreviousSectorTheme.HasValue)
+        {
+            Color seamBlend = GetSeamAtmosphereColor(PreviousSectorTheme.Value)
+                .Lerp(GetSeamAtmosphereColor(Theme), 0.5f);
+            const int bands = 12;
+            const float bandH = 6.0f;
+            for (int i = 0; i < bands; i++)
+            {
+                float t = 1.0f - (i / (float)bands);
+                float alpha = t * t * 0.88f;
+                DrawRect(new Rect2(0f, -(i + 1) * bandH, SectorWidth, bandH), seamBlend with { A = alpha }, true);
+            }
+        }
+
+        // Blend top edge (y = -720..-648) toward NextSectorTheme so both sides meet cleanly at the seam
+        if (NextSectorTheme.HasValue)
+        {
+            Color seamBlend = GetSeamAtmosphereColor(Theme)
+                .Lerp(GetSeamAtmosphereColor(NextSectorTheme.Value), 0.5f);
+            const int bands = 12;
+            const float bandH = 6.0f;
+            for (int i = 0; i < bands; i++)
+            {
+                float t = 1.0f - (i / (float)bands);
+                float alpha = t * t * 0.88f;
+                DrawRect(new Rect2(0f, -SectorHeight + i * bandH, SectorWidth, bandH), seamBlend with { A = alpha }, true);
+            }
+        }
+    }
+
+    private void DrawEntryGatewayAndCampProps()
+    {
+        // Starting Camp Props in Sector 1 (y = -24 floor): Authentic OPP Explorer Tent & Glowing Lantern!
+        if (SectorIndex == 0)
+        {
+            if (_oppJungleProps != null)
+            {
+                // Explorer Camp Tent (8,329, 120x86 -> draw 64x46 resting flush on Starting Camp floor y=-24)
+                DrawTextureRectRegion(
+                    _oppJungleProps,
+                    new Rect2(162f, -70f, 64f, 46f),
+                    new Rect2(8f, 329f, 120f, 86f),
+                    new Color(0.92f, 0.90f, 0.88f, 0.92f));
+                // Glowing Expedition Lantern Post (165,325, 17x59 -> draw 12x38 at right side of camp)
+                DrawTextureRectRegion(
+                    _oppJungleProps,
+                    new Rect2(442f, -62f, 12f, 38f),
+                    new Rect2(165f, 325f, 17f, 59f));
+                // Warm lantern halo
+                DrawCircle(new Vector2(448f, -52f), 16f, new Color(1.0f, 0.78f, 0.28f, 0.16f));
+            }
+            DrawGatePlaque(new Vector2(320f, -82f), $"CHẶNG 1 · {DisplayTitle.ToUpperInvariant()}");
+            return;
+        }
+
+        // Sector 2 & Sector 3 Grand Biome Transition Gateways centered right behind unified Seam Platform E (320, -18)!
+        if (Theme == SectorTheme.Temple && _oppTempleSheet != null)
+        {
+            // Authentic OPP Ancient Temple Portal Archway (0,120, 108x136 -> draw 84x96 resting on Gate E y=-18)
+            DrawTextureRectRegion(
+                _oppTempleSheet,
+                new Rect2(320f - 42f, -114f, 84f, 96f),
+                new Rect2(0f, 120f, 108f, 136f),
+                new Color(0.95f, 0.90f, 0.82f, 0.95f));
+            // Warm twin brazier glows flanking the Forbidden Temple Portal
+            DrawCircle(new Vector2(268f, -44f), 14f, new Color(1.0f, 0.68f, 0.22f, 0.24f));
+            DrawCircle(new Vector2(372f, -44f), 14f, new Color(1.0f, 0.68f, 0.22f, 0.24f));
+            if (_oppJungleProps != null)
+            {
+                DrawTextureRectRegion(_oppJungleProps, new Rect2(262f, -56f, 11f, 38f), new Rect2(165f, 325f, 17f, 59f));
+                DrawTextureRectRegion(_oppJungleProps, new Rect2(367f, -56f, 11f, 38f), new Rect2(165f, 325f, 17f, 59f));
+            }
+            DrawGatePlaque(new Vector2(320f, -124f), "CHẶNG 3 · ĐỀN CỔ — ĐỈNH TRANH BẢO VẬT");
+        }
+        else
+        {
+            // Sector 2 Stone Gateway Archway (OPP Castle Grey Stone Archway at 292,380, 62x74)
+            if (_oppCastleGrey != null)
+            {
+                DrawTextureRectRegion(
+                    _oppCastleGrey,
+                    new Rect2(320f - 32f, -88f, 64f, 70f),
+                    new Rect2(292f, 380f, 62f, 74f),
+                    new Color(0.85f, 0.88f, 0.95f, 0.88f));
+            }
+            if (_oppJungleProps != null)
+            {
+                DrawTextureRectRegion(_oppJungleProps, new Rect2(270f, -54f, 11f, 36f), new Rect2(165f, 325f, 17f, 59f));
+                DrawTextureRectRegion(_oppJungleProps, new Rect2(359f, -54f, 11f, 36f), new Rect2(165f, 325f, 17f, 59f));
+                DrawCircle(new Vector2(275f, -44f), 14f, new Color(0.98f, 0.82f, 0.35f, 0.18f));
+                DrawCircle(new Vector2(364f, -44f), 14f, new Color(0.98f, 0.82f, 0.35f, 0.18f));
+            }
+            DrawGatePlaque(new Vector2(320f, -98f), $"CHẶNG {SectorIndex + 1} · {DisplayTitle.ToUpperInvariant()}");
+        }
+    }
+
+    private void DrawGatePlaque(Vector2 centerPos, string title)
+    {
+        if (ThemeDB.FallbackFont == null)
+        {
+            return;
+        }
+        Color borderCol = Theme switch
+        {
+            SectorTheme.Jungle => new Color("99e550"),
+            SectorTheme.Rock => new Color("639bff"),
+            _ => new Color("ffd166")
+        };
+        Rect2 plaque = new(centerPos.X - 118f, centerPos.Y - 9f, 236f, 16f);
+        DrawRect(plaque, new Color(0.04f, 0.06f, 0.10f, 0.78f), true);
+        DrawRect(plaque, borderCol with { A = 0.75f }, false, 1.0f);
+        DrawString(ThemeDB.FallbackFont, new Vector2(plaque.Position.X, plaque.Position.Y + 11f), title, HorizontalAlignment.Center, plaque.Size.X, 8, borderCol);
+    }
+
+    private void DrawPlatformDecorProps()
+    {
+        foreach (var (rect, isBounceWall, surface, _, tag) in _geometryBlocks)
+        {
+            if (isBounceWall)
+            {
+                // Hanging OPP Temple Ivy along Temple bounce columns (never obscuring bounce face edges)
+                if (Theme == SectorTheme.Temple && _oppTempleSheet != null && (tag == "W_L" || tag == "W_R" || tag == "W_MID"))
                 {
-                    for (int tx = 0; tx < tilesX; tx++)
-                    {
-                        Rect2 dst = new(
-                            rect.Position.X + tx * 16f,
-                            rect.Position.Y + ty * 16f,
-                            Mathf.Min(16f, rect.End.X - (rect.Position.X + tx * 16f)),
-                            Mathf.Min(16f, rect.End.Y - (rect.Position.Y + ty * 16f)));
-                        DrawTextureRectRegion(_tilesetTexture, dst, srcRect);
-                    }
+                    DrawTextureRectRegion(
+                        _oppTempleSheet,
+                        new Rect2(rect.Position.X - 4f, rect.Position.Y + 12f, 24f, 40f),
+                        new Rect2(401f, 148f, 47f, 76f),
+                        new Color(0.88f, 0.92f, 0.82f, 0.85f));
                 }
+                continue;
             }
 
-            if (!isBounceWall)
+            // Jungle: Authentic OPP Rope Bridge rails on Rest bough R + tropical ferns on wide ledges (behind feet!)
+            if (Theme == SectorTheme.Jungle)
             {
-                if (surface == PlatformSurfaceType.LowFrictionL)
+                if (tag == "R" && _oppJungleBridge != null)
                 {
-                    // GDD v1.0.1 1.3.1: Distinct visual cue for low-friction polished surface (L)
-                    DrawRect(new Rect2(rect.Position.X, rect.Position.Y, rect.Size.X, 4.0f), new Color("72efdd"), true);
-                    DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("e0fbfc"), 2.0f);
-                    // Diagonal specular glint ticks
-                    for (float sx = rect.Position.X + 8f; sx < rect.End.X - 8f; sx += 18f)
-                    {
-                        DrawLine(new Vector2(sx, rect.Position.Y + 4f), new Vector2(sx + 6f, rect.Position.Y + 1f), new Color("ffffff"), 1.0f);
-                    }
+                    DrawTextureRectRegion(
+                        _oppJungleBridge,
+                        new Rect2(rect.Position.X + 4f, rect.Position.Y - 22f, rect.Size.X - 8f, 26f),
+                        new Rect2(2f, 24f, 183f, 49f),
+                        new Color(0.95f, 0.92f, 0.86f, 0.85f));
                 }
-                else
+                else if (_oppJungleProps != null && rect.Size.X >= 100f && tag != "E")
                 {
-                    Color topEdge = isRecoveryF
-                        ? new Color("80ed99") // subtle emerald-gold recovery ledge trim
-                        : Theme switch
-                        {
-                            SectorTheme.Jungle => new Color("99e550"),
-                            SectorTheme.Rock => new Color("cbdbfc"),
-                            _ => new Color("fbf236")
-                        };
-                    DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), topEdge, 2.0f);
+                    // Lush OPP tropical fern sprig tucked near left back edge
+                    DrawTextureRectRegion(
+                        _oppJungleProps,
+                        new Rect2(rect.Position.X + 6f, rect.Position.Y - 16f, 22f, 18f),
+                        new Rect2(66f, 68f, 58f, 52f),
+                        new Color(0.85f, 0.92f, 0.82f, 0.72f));
+                }
+            }
+            // Mountain: OPP Glowing Blue Crystal Clusters flanking Low-Friction L & rest rocks!
+            else if (Theme == SectorTheme.Rock)
+            {
+                if (surface == PlatformSurfaceType.LowFrictionL && _oppCaveCrystals != null)
+                {
+                    DrawTextureRectRegion(
+                        _oppCaveCrystals,
+                        new Rect2(rect.Position.X + 4f, rect.Position.Y - 18f, 22f, 20f),
+                        new Rect2(0f, 0f, 82f, 64f),
+                        new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                    DrawTextureRectRegion(
+                        _oppCaveCrystals,
+                        new Rect2(rect.End.X - 24f, rect.Position.Y - 16f, 20f, 18f),
+                        new Rect2(106f, 0f, 64f, 64f),
+                        new Color(0.90f, 0.98f, 1.0f, 0.82f));
+                }
+                else if (tag == "R" && _oppJungleProps != null)
+                {
+                    DrawTextureRectRegion(
+                        _oppJungleProps,
+                        new Rect2(rect.Position.X + 8f, rect.Position.Y - 16f, 24f, 18f),
+                        new Rect2(196f, 372f, 58f, 43f),
+                        new Color(0.88f, 0.95f, 1.0f, 0.78f));
+                }
+            }
+            // Temple: Golden Sanctuary Shrine Pillars flanking GoalZone Pedestal G & Sanctuary R!
+            else if (Theme == SectorTheme.Temple && (tag == "G" || tag == "R") && _oppJungleProps != null)
+            {
+                // Subtle warm glowing temple lanterns on outer corners of R / G (strictly behind players!)
+                DrawTextureRectRegion(_oppJungleProps, new Rect2(rect.Position.X + 2f, rect.Position.Y - 26f, 9f, 26f), new Rect2(165f, 325f, 17f, 59f), new Color(1f, 0.92f, 0.72f, 0.85f));
+                DrawTextureRectRegion(_oppJungleProps, new Rect2(rect.End.X - 11f, rect.Position.Y - 26f, 9f, 26f), new Rect2(165f, 325f, 17f, 59f), new Color(1f, 0.92f, 0.72f, 0.85f));
+                DrawCircle(new Vector2(rect.Position.X + 6f, rect.Position.Y - 20f), 11f, new Color(1.0f, 0.78f, 0.25f, 0.16f));
+                DrawCircle(new Vector2(rect.End.X - 6f, rect.Position.Y - 20f), 11f, new Color(1.0f, 0.78f, 0.25f, 0.16f));
+            }
+        }
+    }
+
+    private void DrawOppPlatform(Rect2 rect, PlatformSurfaceType surface, bool isRecoveryF, string? tag)
+    {
+        if (_platformKitAtlas != null)
+        {
+            int rowIdx = surface == PlatformSurfaceType.LowFrictionL
+                ? 3
+                : Theme switch
+                {
+                    SectorTheme.Jungle => 0,
+                    SectorTheme.Rock => 1,
+                    _ => 2
+                };
+
+            float srcY = rowIdx * 38.0f;
+            float srcH = rowIdx == 2 ? 24.0f : (rowIdx == 0 ? 38.0f : 36.0f);
+            // Draw slightly taller than 16px collider so sculpted mossy/rocky underside looks rich & organic,
+            // while keeping the TOP walkable surface 100% flush with rect.Position.Y!
+            float visualH = rowIdx == 2
+                ? Mathf.Max(rect.Size.Y + 2f, 18f)
+                : Mathf.Max(rect.Size.Y + 7f, 23f);
+
+            // Subtle drop shadow directly underneath platform for crisp figure-ground pop
+            DrawRect(new Rect2(rect.Position.X + 3f, rect.Position.Y + 4f, rect.Size.X - 6f, visualH - 2f), new Color(0f, 0f, 0f, 0.30f), true);
+
+            float capW = Mathf.Min(20f, rect.Size.X * 0.32f);
+            float midStart = rect.Position.X + capW;
+            float midEnd = rect.End.X - capW;
+
+            // Left end-cap (0..32)
+            DrawTextureRectRegion(
+                _platformKitAtlas,
+                new Rect2(rect.Position.X, rect.Position.Y - 1f, capW, visualH),
+                new Rect2(0f, srcY, 32f, srcH));
+
+            // Seamless repeating middle tiles (32..64)
+            float tileW = 24f;
+            float curX = midStart;
+            while (curX < midEnd - 0.5f)
+            {
+                float segW = Mathf.Min(tileW, midEnd - curX);
+                float srcSegW = 32f * (segW / tileW);
+                DrawTextureRectRegion(
+                    _platformKitAtlas,
+                    new Rect2(curX, rect.Position.Y - 1f, segW, visualH),
+                    new Rect2(32f, srcY, srcSegW, srcH));
+                curX += segW;
+            }
+
+            // Right end-cap (64..96)
+            DrawTextureRectRegion(
+                _platformKitAtlas,
+                new Rect2(midEnd, rect.Position.Y - 1f, capW, visualH),
+                new Rect2(64f, srcY, 32f, srcH));
+        }
+        else
+        {
+            DrawRect(rect, new Color("4a5568"), true);
+        }
+
+        // Crisp functional surface cue along top landing edge (100% readable at 640x360!)
+        if (surface == PlatformSurfaceType.LowFrictionL)
+        {
+            DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("e0fbfc"), 2.0f);
+        }
+        else if (tag == "G")
+        {
+            // Golden royal trim for GoalZone Altar Pedestal
+            DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("ffd166"), 2.4f);
+            DrawRect(new Rect2(rect.Position.X, rect.End.Y - 3f, rect.Size.X, 3f), new Color("f4a261"), true);
+        }
+        else if (isRecoveryF)
+        {
+            DrawLine(rect.Position + new Vector2(4f, 0f), new Vector2(rect.End.X - 4f, rect.Position.Y), new Color(0.55f, 0.95f, 0.68f, 0.70f), 1.4f);
+        }
+    }
+
+    private void DrawOppBounceWall(Rect2 rect, string? tag)
+    {
+        if (_wallKitAtlas != null)
+        {
+            int colIdx = Theme switch
+            {
+                SectorTheme.Jungle => 0,
+                SectorTheme.Rock => 1,
+                _ => 2
+            };
+            float srcX = colIdx * 32.0f;
+
+            // Tile vertically for tall walls/pillars, or horizontally for wide ceiling blocks (C / ROOF_CAP)
+            if (rect.Size.X > rect.Size.Y * 1.5f)
+            {
+                float segW = 32f;
+                for (float x = rect.Position.X; x < rect.End.X - 0.5f; x += segW)
+                {
+                    float w = Mathf.Min(segW, rect.End.X - x);
+                    DrawTextureRectRegion(
+                        _wallKitAtlas,
+                        new Rect2(x, rect.Position.Y, w, rect.Size.Y),
+                        new Rect2(srcX, 0f, 32f * (w / segW), Mathf.Min(64f, rect.Size.Y * 2f)));
                 }
             }
             else
             {
-                Color bounceEdge = Theme switch
+                float segH = 48f;
+                for (float y = rect.Position.Y; y < rect.End.Y - 0.5f; y += segH)
                 {
-                    SectorTheme.Jungle => new Color("d9a066"),
-                    SectorTheme.Rock => new Color("639bff"),
-                    _ => new Color("f4a261")
-                };
-                DrawRect(rect, bounceEdge, false, 1.5f);
+                    float h = Mathf.Min(segH, rect.End.Y - y);
+                    DrawTextureRectRegion(
+                        _wallKitAtlas,
+                        new Rect2(rect.Position.X, y, rect.Size.X, h),
+                        new Rect2(srcX, 0f, 32f, 64f * (h / segH)));
+                }
             }
         }
-    }
-
-    private void DrawTempleBackgroundSilhouettes()
-    {
-        Color colDark = new(0.24f, 0.14f, 0.19f, 0.55f);
-        Color colMid = new(0.32f, 0.19f, 0.23f, 0.40f);
-        Color colGoldTrim = new(0.85f, 0.68f, 0.28f, 0.20f);
-
-        // Grand background sanctuary columns flanking the symmetric temple wings
-        float[] pillarXs = [94f, 246f, 366f, 518f];
-        foreach (float px in pillarXs)
+        else
         {
-            DrawRect(new Rect2(px, -SectorHeight + 44f, 28f, SectorHeight - 76f), colDark, true);
-            DrawRect(new Rect2(px - 4f, -SectorHeight + 44f, 36f, 10f), colMid, true);
-            DrawRect(new Rect2(px - 4f, -44f, 36f, 12f), colMid, true);
-            DrawLine(new Vector2(px + 6f, -SectorHeight + 58f), new Vector2(px + 6f, -48f), colGoldTrim, 1.0f);
-            DrawLine(new Vector2(px + 22f, -SectorHeight + 58f), new Vector2(px + 22f, -48f), colGoldTrim, 1.0f);
+            DrawRect(rect, new Color("3a4252"), true);
         }
 
-        // Upper Sanctuary Altar backdrop behind GoalZone (G) to frame the summit cleanly
-        DrawRect(new Rect2(204f, -662f, 232f, 240f), new Color(0.27f, 0.16f, 0.21f, 0.32f), true);
-        DrawRect(new Rect2(204f, -662f, 232f, 240f), colGoldTrim, false, 1.5f);
-
-        // Subtle stepped shrine pediment silhouette behind Elixir
-        DrawRect(new Rect2(246f, -654f, 148f, 8f), new Color(0.95f, 0.80f, 0.30f, 0.16f), true);
-        DrawRect(new Rect2(266f, -662f, 108f, 8f), new Color(0.95f, 0.80f, 0.30f, 0.20f), true);
-    }
-
-    private void DrawJungleBackgroundSilhouettes()
-    {
-        Color trunkDark = new(0.10f, 0.20f, 0.13f, 0.62f);
-        Color vineCol = new(0.16f, 0.34f, 0.20f, 0.45f);
-        Color leafGlow = new(0.24f, 0.46f, 0.22f, 0.25f);
-
-        float[] trunkXs = [78f, 224f, 386f, 526f];
-        foreach (float tx in trunkXs)
+        // Crisp readable bounce-face edge highlight so players immediately distinguish bounceable walls/ceilings!
+        Color edgeCol = Theme switch
         {
-            DrawRect(new Rect2(tx, -SectorHeight + 36f, 30f, SectorHeight - 64f), trunkDark, true);
-            DrawRect(new Rect2(tx - 14f, -SectorHeight + 36f, 58f, 18f), leafGlow, true);
-            DrawRect(new Rect2(tx - 6f, -72f, 42f, 40f), trunkDark, true);
-        }
-
-        // Hanging decorative vines strictly behind foreground platforms
-        float[] vineXs = [152f, 304f, 462f];
-        for (int i = 0; i < vineXs.Length; i++)
+            SectorTheme.Jungle => new Color(0.88f, 0.66f, 0.42f, 0.65f),
+            SectorTheme.Rock => new Color(0.42f, 0.65f, 1.0f, 0.72f),
+            _ => new Color(0.98f, 0.76f, 0.35f, 0.78f)
+        };
+        if (tag == "ROOF_CAP" || tag == "C" || tag == "W" || tag == "W_L" || tag == "W_R" || tag == "W_MID")
         {
-            float vx = vineXs[i];
-            float len = 180f + (i % 2) * 110f;
-            DrawLine(new Vector2(vx, -SectorHeight + 32f), new Vector2(vx, -SectorHeight + 32f + len), vineCol, 2.0f);
-            for (float vy = -SectorHeight + 56f; vy < -SectorHeight + 32f + len; vy += 28f)
-            {
-                DrawRect(new Rect2(vx - 4f, vy, 8f, 4f), vineCol, true);
-            }
+            DrawRect(rect, edgeCol, false, 1.4f);
         }
     }
 
-    private void DrawMountainBackgroundSilhouettes()
+    private void DrawOuterWallSeamKeystones()
     {
-        Color cragDark = new(0.13f, 0.16f, 0.24f, 0.65f);
-        Color cragMid = new(0.18f, 0.22f, 0.32f, 0.42f);
-        Color ridgeLine = new(0.45f, 0.56f, 0.72f, 0.18f);
+        // Carved architectural lintel stones capping the Left & Right outer walls right at the Sector Seam (y = 0)
+        Color stoneFill = Theme == SectorTheme.Temple ? new Color("8f563b") : new Color("4a5568");
+        Color stoneTrim = Theme == SectorTheme.Temple ? new Color("ffd166") : new Color("8ecae6");
 
-        // Layered rocky crag peaks in background
-        DrawPolygon(
-            [new Vector2(32, -40), new Vector2(140, -280), new Vector2(260, -140), new Vector2(390, -340), new Vector2(520, -180), new Vector2(608, -290), new Vector2(608, -40)],
-            [cragDark]);
-        DrawPolygon(
-            [new Vector2(32, -360), new Vector2(170, -610), new Vector2(310, -450), new Vector2(470, -660), new Vector2(608, -510), new Vector2(608, -360)],
-            [cragMid]);
-
-        // Vertical carved stone cliff ribs
-        float[] ribXs = [116f, 272f, 434f, 548f];
-        foreach (float rx in ribXs)
-        {
-            DrawLine(new Vector2(rx, -SectorHeight + 40f), new Vector2(rx, -48f), ridgeLine, 1.5f);
-        }
+        Rect2 leftCap = new(0f, -14f, 38f, 24f);
+        Rect2 rightCap = new(SectorWidth - 38f, -14f, 38f, 24f);
+        DrawRect(leftCap, stoneFill, true);
+        DrawRect(leftCap, stoneTrim, false, 1.5f);
+        DrawRect(rightCap, stoneFill, true);
+        DrawRect(rightCap, stoneTrim, false, 1.5f);
     }
 }

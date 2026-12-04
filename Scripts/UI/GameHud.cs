@@ -197,24 +197,23 @@ public partial class GameHud : CanvasLayer
         _resultDetailLabel.AddThemeFontSizeOverride("font_size", 9);
         _resultOverlay.AddChild(_resultDetailLabel);
 
-        var btnRetry = CreateResultButton("CHƠI LẠI (RETRY)", new Vector2(154f, 240f), new Vector2(158f, 38f), true);
+        var btnRetry = CreateResultButton(_resultOverlay, "CHƠI LẠI (RETRY)", new Vector2(154f, 240f), new Vector2(158f, 38f), true);
         btnRetry.Pressed += () => RetryMatchRequested?.Invoke();
-        _resultOverlay.AddChild(btnRetry);
 
-        var btnMenu = CreateResultButton("VỀ MENU CHÍNH", new Vector2(328f, 240f), new Vector2(158f, 38f), false);
+        var btnMenu = CreateResultButton(_resultOverlay, "VỀ MENU CHÍNH", new Vector2(328f, 240f), new Vector2(158f, 38f), false);
         btnMenu.Pressed += () => ReturnToMenuRequested?.Invoke();
-        _resultOverlay.AddChild(btnMenu);
     }
 
-    private static Button CreateResultButton(string text, Vector2 pos, Vector2 size, bool highlightGold)
+    private static Button CreateResultButton(Control parent, string text, Vector2 pos, Vector2 size, bool highlightGold)
     {
         var btn = new Button
         {
-            Text = text,
-            Position = pos,
-            Size = size
+            CustomMinimumSize = size,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        btn.AddThemeFontSizeOverride("font_size", 10);
+        parent.AddChild(btn);
+        btn.AddThemeFontSizeOverride("font_size", 9);
         Color borderCol = highlightGold ? new Color("ffd166") : new Color("56cfe1");
         var normal = new StyleBoxFlat
         {
@@ -238,6 +237,9 @@ public partial class GameHud : CanvasLayer
         btn.AddThemeStyleboxOverride("hover", hover);
         btn.AddThemeStyleboxOverride("pressed", normal);
         btn.AddThemeColorOverride("font_color", highlightGold ? new Color("fff3b0") : new Color("e0fbfc"));
+        btn.Text = text;
+        btn.Position = pos;
+        btn.Size = size;
         return btn;
     }
 

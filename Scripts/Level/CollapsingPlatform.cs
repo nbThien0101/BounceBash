@@ -20,20 +20,30 @@ public enum CollapsingPlatformState
 /// -> Collapsed (4.0s collider disabled)
 /// -> Restoring (0.5s warning; defers re-enabling collider if a player overlaps)
 /// -> Ready.
-/// Never deducts HP directly and is never registered as a Main/Aux respawn platform.
+/// Uses Row 4 of the authentic OPP 3-slice platform kit atlas (cracked temple sandstone).
 /// </summary>
 public partial class CollapsingPlatform : Node2D
 {
     public CollapsingPlatformState State { get; private set; } = CollapsingPlatformState.Ready;
     public float StateTimer { get; private set; }
-    public Vector2 PlatformSize { get; private set; } = new(64f, 14f);
+    public Vector2 PlatformSize { get; private set; } = new(56f, 14f);
     public Rect2 LocalRect => new(-PlatformSize.X * 0.5f, -PlatformSize.Y * 0.5f, PlatformSize.X, PlatformSize.Y);
 
     private StaticBody2D _body = null!;
     private CollisionShape2D _collisionShape = null!;
+    private Texture2D? _platformKitAtlas;
     private float _visualClock;
 
     private TuningConfig Tuning => GameSession.Instance.Tuning;
+
+    public override void _Ready()
+    {
+        TextureFilter = TextureFilterEnum.Nearest;
+        if (ResourceLoader.Exists("res://Assets/Sprites/Tilesets/opp_platform_kits.png"))
+        {
+            _platformKitAtlas = GD.Load<Texture2D>("res://Assets/Sprites/Tilesets/opp_platform_kits.png");
+        }
+    }
 
     public void Configure(Vector2 topCenterLocal, float width, float height = 14.0f)
     {
@@ -108,7 +118,6 @@ public partial class CollapsingPlatform : Node2D
                 StateTimer -= dt;
                 if (StateTimer <= 0f)
                 {
-                    // GDD v1.0.1 1.2.3: Defer restoring collider while any player overlaps!
                     if (!IsAnyPlayerOverlapping(players))
                     {
                         State = CollapsingPlatformState.Ready;
@@ -135,7 +144,6 @@ public partial class CollapsingPlatform : Node2D
                 continue;
             }
 
-            // Player foot baseline is at p.GlobalPosition.Y
             bool xOverlap = Mathf.Abs(p.GlobalPosition.X - topCenter.X) <= halfW;
             bool yStanding = Mathf.Abs(p.GlobalPosition.Y - topCenter.Y) <= 4.5f && p.Velocity.Y >= -15f;
             if (xOverlap && yStanding)
@@ -173,6 +181,24 @@ public partial class CollapsingPlatform : Node2D
         return false;
     }
 
+    private void DrawOppSlab(Rect2 targetRect, Color modulate)
+    {
+        if (_platformKitAtlas != null)
+        {
+            // Row 4 in opp_platform_kits.png (y = 152, h = 24): Left(0..32) + Right(64..96)
+            float halfW = targetRect.Size.X * 0.5f;
+            Rect2 dstL = new(targetRect.Position.X, targetRect.Position.Y, halfW, targetRect.Size.Y + 4f);
+            Rect2 dstR = new(targetRect.Position.X + halfW, targetRect.Position.Y, halfW, targetRect.Size.Y + 4f);
+            DrawTextureRectRegion(_platformKitAtlas, dstL, new Rect2(0, 152, 32, 24), modulate);
+            DrawTextureRectRegion(_platformKitAtlas, dstR, new Rect2(64, 152, 32, 24), modulate);
+        }
+        else
+        {
+            DrawRect(targetRect, new Color("7a3628") * modulate, true);
+            DrawRect(targetRect, new Color("ff9f1c") * modulate, false, 1.5f);
+        }
+    }
+
     public override void _Draw()
     {
         Rect2 rect = LocalRect;
@@ -180,40 +206,29 @@ public partial class CollapsingPlatform : Node2D
         switch (State)
         {
             case CollapsingPlatformState.Ready:
-                DrawRect(rect, new Color("5a3629"), true);
-                DrawRect(rect, new Color("d9a066"), false, 1.5f);
-                // Cracked stone glyph hinting it is a collapsible temple slab
-                DrawLine(new Vector2(-12f, rect.Position.Y), new Vector2(-4f, 0f), new Color("2b1815"), 1.5f);
-                DrawLine(new Vector2(-4f, 0f), new Vector2(6f, rect.End.Y), new Color("2b1815"), 1.5f);
-                DrawLine(new Vector2(10f, rect.Position.Y), new Vector2(14f, rect.End.Y), new Color("2b1815"), 1.2f);
-                DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("ff9f1c"), 2.0f);
+                DrawOppSlab(rect, Colors.White);
+                DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("ff9f1c"), 1.6f);
                 break;
 
             case CollapsingPlatformState.Triggered:
                 float progress = 1f - Mathf.Clamp(StateTimer / Mathf.Max(0.1f, Tuning.CollapseTriggerDelay), 0f, 1f);
-                float shakeX = Mathf.Sin(_visualClock * 52f) * (1.2f + progress * 2.2f);
-                float shakeY = Mathf.Cos(_visualClock * 44f) * (0.6f + progress * 1.0f);
+                float shakeX = Mathf.Sin(_visualClock * 52f) * (1.2f + progress * 2.4f);
+                float shakeY = Mathf.Cos(_visualClock * 44f) * (0.6f + progress * 1.1f);
                 Rect2 shaken = new(rect.Position + new Vector2(shakeX, shakeY), rect.Size);
-                Color warnFill = new Color("7a2e22").Lerp(new Color("e63946"), 0.35f + 0.45f * Mathf.Abs(Mathf.Sin(_visualClock * 18f)));
-                DrawRect(shaken, warnFill, true);
-                DrawRect(shaken, new Color("ffd166"), false, 1.8f);
-                // Prominent fracture lines
-                DrawLine(shaken.Position + new Vector2(shaken.Size.X * 0.25f, 0f), shaken.Position + new Vector2(shaken.Size.X * 0.4f, shaken.Size.Y), new Color("141013"), 2.0f);
-                DrawLine(shaken.Position + new Vector2(shaken.Size.X * 0.65f, 0f), shaken.Position + new Vector2(shaken.Size.X * 0.55f, shaken.Size.Y), new Color("141013"), 2.0f);
-                // Countdown progress strip on top edge
+                Color flashMod = Colors.White.Lerp(new Color("ff595e"), 0.35f + 0.45f * Mathf.Abs(Mathf.Sin(_visualClock * 20f)));
+                DrawOppSlab(shaken, flashMod);
                 DrawRect(new Rect2(shaken.Position.X, shaken.Position.Y - 3f, shaken.Size.X * (1f - progress), 2f), new Color("ffd166"), true);
                 break;
 
             case CollapsingPlatformState.Collapsed:
-                // Ghost dashed outline showing where slab will return
-                DrawRect(rect, new Color(0.55f, 0.35f, 0.32f, 0.14f), true);
-                DrawRect(rect, new Color(0.85f, 0.55f, 0.45f, 0.32f), false, 1.0f);
+                DrawOppSlab(rect, new Color(1f, 0.7f, 0.6f, 0.18f));
+                DrawRect(rect, new Color(0.95f, 0.60f, 0.45f, 0.35f), false, 1.0f);
                 break;
 
             case CollapsingPlatformState.Restoring:
                 float pulse = 0.45f + 0.45f * Mathf.Abs(Mathf.Sin(_visualClock * 24f));
-                DrawRect(rect, new Color(0.98f, 0.85f, 0.35f, pulse * 0.45f), true);
-                DrawRect(rect, new Color(0.98f, 0.92f, 0.42f, pulse), false, 1.8f);
+                DrawOppSlab(rect, new Color(1.0f, 0.92f, 0.55f, pulse));
+                DrawRect(rect, new Color(0.98f, 0.92f, 0.42f, pulse), false, 1.6f);
                 break;
         }
     }

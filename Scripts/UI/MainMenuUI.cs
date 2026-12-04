@@ -50,6 +50,8 @@ public partial class MainMenuUI : CanvasLayer
     private Label _musicValueLabel = null!;
     private Label _sfxValueLabel = null!;
     private Label _brightnessValueLabel = null!;
+    private Button _btnTrajectory = null!;
+    private Button _btnSelectGender = null!;
 
     public override void _Ready()
     {
@@ -99,7 +101,21 @@ public partial class MainMenuUI : CanvasLayer
         _panelLanLobby.Visible = targetPanel == _panelLanLobby;
         _panelJoinDialog.Visible = targetPanel == _panelJoinDialog;
         _panelSettings.Visible = targetPanel == _panelSettings;
+        RefreshSettingsUi();
         RefreshLobbyUi();
+    }
+
+    public void ShowScreenByKey(string key)
+    {
+        switch (key)
+        {
+            case "main": ShowScreen(_panelMain); break;
+            case "single": ShowScreen(_panelSingleSubmenu); break;
+            case "multi": ShowScreen(_panelMultiplayerChoice); break;
+            case "lobby": ShowScreen(_panelLanLobby); break;
+            case "join": ShowScreen(_panelJoinDialog); break;
+            case "settings": ShowScreen(_panelSettings); break;
+        }
     }
 
     private void BuildUiHierarchy()
@@ -137,12 +153,14 @@ public partial class MainMenuUI : CanvasLayer
         subTitleLbl.AddThemeFontSizeOverride("font_size", 8);
         _root.AddChild(subTitleLbl);
 
-        _panelMain = BuildMainPanel();
-        _panelSingleSubmenu = BuildSingleSubmenuPanel();
-        _panelMultiplayerChoice = BuildMultiplayerChoicePanel();
-        _panelLanLobby = BuildLanLobbyPanel();
-        _panelJoinDialog = BuildJoinDialogPanel();
-        _panelSettings = BuildSettingsPanel();
+        // Create and attach all 6 screen panels to the live SceneTree FIRST so every child Button/Label
+        // resolves its exact theme font_size & stylebox metrics immediately (never defaulting to font_size 16!).
+        _panelMain = new Control { Size = new Vector2(640f, 360f) };
+        _panelSingleSubmenu = new Control { Size = new Vector2(640f, 360f) };
+        _panelMultiplayerChoice = new Control { Size = new Vector2(640f, 360f) };
+        _panelLanLobby = new Control { Size = new Vector2(640f, 360f) };
+        _panelJoinDialog = new Control { Size = new Vector2(640f, 360f) };
+        _panelSettings = new Control { Size = new Vector2(640f, 360f) };
 
         _root.AddChild(_panelMain);
         _root.AddChild(_panelSingleSubmenu);
@@ -150,41 +168,50 @@ public partial class MainMenuUI : CanvasLayer
         _root.AddChild(_panelLanLobby);
         _root.AddChild(_panelJoinDialog);
         _root.AddChild(_panelSettings);
+
+        BuildMainPanel(_panelMain);
+        BuildSingleSubmenuPanel(_panelSingleSubmenu);
+        BuildMultiplayerChoicePanel(_panelMultiplayerChoice);
+        BuildLanLobbyPanel(_panelLanLobby);
+        BuildJoinDialogPanel(_panelJoinDialog);
+        BuildSettingsPanel(_panelSettings);
     }
 
-    private Control BuildMainPanel()
+    private void BuildMainPanel(Control panel)
     {
-        var panel = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(panel, "01 / MENU CHÍNH");
 
         var btnSingle = CreateMenuButton(
             panel,
-            "MỘT NGƯỜI\nSolo vượt đền  ·  PvE đấu AI Bot",
+            "MỘT NGƯỜI\nSolo vượt đền · PvE đấu AI Bot",
             new Vector2(42f, 102f),
-            new Vector2(305f, 46f),
-            true);
+            new Vector2(340f, 46f),
+            true,
+            fontSize: 8);
         btnSingle.Pressed += () => ShowScreen(_panelSingleSubmenu);
 
         var btnMulti = CreateMenuButton(
             panel,
-            "NHIỀU NGƯỜI\nChơi qua mạng nội bộ LAN (2–4 người + Bot Fill)",
+            "NHIỀU NGƯỜI\nChơi qua mạng LAN (2–4 người + Bot Fill)",
             new Vector2(42f, 158f),
-            new Vector2(305f, 46f),
-            false);
+            new Vector2(340f, 46f),
+            false,
+            fontSize: 8);
         btnMulti.Pressed += () => ShowScreen(_panelMultiplayerChoice);
 
         var btnSettings = CreateMenuButton(
             panel,
             "CÀI ĐẶT\nÂm thanh, độ sáng, nhân vật & điều khiển",
             new Vector2(42f, 214f),
-            new Vector2(305f, 46f),
-            false);
+            new Vector2(340f, 46f),
+            false,
+            fontSize: 8);
         btnSettings.Pressed += () => ShowScreen(_panelSettings);
 
         // Concise footer control reminder
         var footerBg = new ColorRect
         {
-            Color = new Color(0.04f, 0.07f, 0.12f, 0.78f),
+            Color = new Color(0.04f, 0.07f, 0.12f, 0.80f),
             Position = new Vector2(42f, 322f),
             Size = new Vector2(556f, 22f)
         };
@@ -192,70 +219,72 @@ public partial class MainMenuUI : CanvasLayer
 
         var hint = new Label
         {
-            Text = "A/D: Di chuyển & Chọn hướng  |  Giữ SPACE/W: Tích lực Min–Max–Min  |  Nhả khi giữ A/D: Nhảy (Nhả A/D trước: Hủy)",
-            Position = new Vector2(48f, 327f),
+            Text = "A/D: Đi & Hướng  |  Giữ SPACE/W: Tích lực Min–Max–Min  |  Nhả khi giữ A/D: Nhảy  |  Nhả A/D trước: Hủy",
+            Position = new Vector2(42f, 327f),
+            Size = new Vector2(556f, 16f),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            ClipText = true,
             Modulate = new Color("cbd5e1")
         };
         hint.AddThemeFontSizeOverride("font_size", 8);
         panel.AddChild(hint);
-
-        return panel;
     }
 
-    private Control BuildSingleSubmenuPanel()
+    private void BuildSingleSubmenuPanel(Control panel)
     {
-        var panel = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(panel, "01B / MỘT NGƯỜI");
 
         var btnSolo = CreateMenuButton(
             panel,
-            "SOLO — VƯỢT ĐỀN MỘT MÌNH\nCamera cuộn lên tới Roof Cap · Chạm Lọ Thuốc thắng",
+            "SOLO — VƯỢT ĐỀN MỘT MÌNH\nCamera cuộn tới Roof Cap · Chạm Lọ Thuốc thắng",
             new Vector2(42f, 96f),
-            new Vector2(330f, 44f),
-            true);
+            new Vector2(348f, 44f),
+            true,
+            fontSize: 8);
         btnSolo.Pressed += () => StartSinglePlayerRequested?.Invoke();
 
         var btnPvE = CreateMenuButton(
             panel,
-            "PVE VS BOT — ĐẤU VỚI AI CỤC BỘ\n1 Người vs 1 AI Bot · Giữ Đích 10s (Tranh chấp tạm dừng)",
+            "PVE VS BOT — ĐẤU VỚI AI CỤC BỘ\n1 Người vs 1 AI Bot · Giữ Đích 10s (Tranh chấp dừng)",
             new Vector2(42f, 148f),
-            new Vector2(330f, 44f),
-            true);
+            new Vector2(348f, 44f),
+            true,
+            fontSize: 8);
         btnPvE.Pressed += () => StartPvEBotRequested?.Invoke();
 
         var btnLocal2P = CreateMenuButton(
             panel,
             "THỬ 2 NGƯỜI TRÊN 1 MÁY (QA)\nP1: A/D/Space  |  P2: J/L/I",
             new Vector2(42f, 200f),
-            new Vector2(330f, 38f),
-            false);
+            new Vector2(348f, 38f),
+            false,
+            fontSize: 8);
         btnLocal2P.Pressed += () => StartLocalTwoPlayerRequested?.Invoke();
 
         var btnTempleQa = CreateMenuButton(
             panel,
-            "QA ĐỀN0 & GOALZONE (3 NHÂN VẬT)\nNhảy thẳng tới Đền0 kiểm thử GoalZone 10s & Roof Cap",
+            "QA ĐỀN0 & GOALZONE (3 NHÂN VẬT)\nNhảy thẳng tới Đền0 test GoalZone 10s & Roof Cap",
             new Vector2(42f, 246f),
-            new Vector2(330f, 38f),
-            false);
+            new Vector2(348f, 38f),
+            false,
+            fontSize: 8);
         btnTempleQa.Pressed += () => StartTempleQaRequested?.Invoke();
 
-        var btnBack = CreateMenuButton(panel, "← QUAY LẠI MENU CHÍNH", new Vector2(42f, 298f), new Vector2(190f, 30f), false);
+        var btnBack = CreateMenuButton(panel, "← QUAY LẠI MENU CHÍNH", new Vector2(42f, 298f), new Vector2(204f, 30f), false, fontSize: 8);
         btnBack.Pressed += () => ShowScreen(_panelMain);
-
-        return panel;
     }
 
-    private Control BuildMultiplayerChoicePanel()
+    private void BuildMultiplayerChoicePanel(Control panel)
     {
-        var panel = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(panel, "02 / NHIỀU NGƯỜI");
 
         var btnHost = CreateMenuButton(
             panel,
-            "TẠO PHÒNG LAN\nTrở thành Chủ Phòng (P1) · Hỗ trợ Bot Fill tới 4 vị trí",
+            "TẠO PHÒNG LAN\nLàm Chủ Phòng (P1) · Hỗ trợ Bot Fill tới 4 vị trí",
             new Vector2(42f, 114f),
-            new Vector2(320f, 48f),
-            true);
+            new Vector2(348f, 48f),
+            true,
+            fontSize: 8);
         btnHost.Pressed += () =>
         {
             NetworkManager.Instance.HostLanRoom(NetworkManager.DefaultLanPort);
@@ -267,23 +296,21 @@ public partial class MainMenuUI : CanvasLayer
             panel,
             "VÀO PHÒNG LAN\nKết nối tới địa chỉ IP mạng nội bộ của Chủ Phòng",
             new Vector2(42f, 174f),
-            new Vector2(320f, 48f),
-            false);
+            new Vector2(348f, 48f),
+            false,
+            fontSize: 8);
         btnJoin.Pressed += () =>
         {
             _joinErrorLabel.Visible = false;
             ShowScreen(_panelJoinDialog);
         };
 
-        var btnBack = CreateMenuButton(panel, "← QUAY LẠI MENU CHÍNH", new Vector2(42f, 260f), new Vector2(200f, 32f), false);
+        var btnBack = CreateMenuButton(panel, "← QUAY LẠI MENU CHÍNH", new Vector2(42f, 260f), new Vector2(204f, 32f), false, fontSize: 8);
         btnBack.Pressed += () => ShowScreen(_panelMain);
-
-        return panel;
     }
 
-    private Control BuildLanLobbyPanel()
+    private void BuildLanLobbyPanel(Control panel)
     {
-        var panel = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(panel, "03 / PHÒNG LAN");
 
         // Left: P1-P4 Lobby Slots card (matching Fig 1.6-04)
@@ -327,18 +354,19 @@ public partial class MainMenuUI : CanvasLayer
 
             var slotLbl = new Label
             {
-                Text = i == 0 ? "CHỦ PHÒNG · Nam" : "CHỜ NGƯỜI CHƠI...",
+                Text = i == 0 ? "CHỦ PHÒNG · [Nam]" : "CHỜ NGƯỜI CHƠI...",
                 Position = new Vector2(82f, rowY + 8f),
                 Size = new Vector2(210f, 16f),
+                ClipText = true,
                 Modulate = new Color("e9ecef")
             };
-            slotLbl.AddThemeFontSizeOverride("font_size", 9);
+            slotLbl.AddThemeFontSizeOverride("font_size", 8);
             panel.AddChild(slotLbl);
             _slotLabels[i] = slotLbl;
 
             var kindBadge = new Label
             {
-                Text = i == 0 ? "HUMAN" : "",
+                Text = i == 0 ? "[HUMAN]" : "",
                 Position = new Vector2(298f, rowY + 8f),
                 Size = new Vector2(68f, 16f),
                 HorizontalAlignment = HorizontalAlignment.Right,
@@ -364,22 +392,23 @@ public partial class MainMenuUI : CanvasLayer
             Position = new Vector2(398f, 92f),
             Size = new Vector2(198f, 108f),
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            ClipText = true,
             Modulate = new Color("d8f3dc")
         };
         _lobbyInfoLabel.AddThemeFontSizeOverride("font_size", 8);
         panel.AddChild(_lobbyInfoLabel);
 
         // Host Bot Fill controls (GDD v1.0.1 1.2.5 & Fig 1.6-04)
-        _btnAddBot = CreateMenuButton(panel, "+ THÊM BOT", new Vector2(390f, 212f), new Vector2(102f, 28f), false);
+        _btnAddBot = CreateMenuButton(panel, "+ THÊM BOT", new Vector2(390f, 212f), new Vector2(102f, 28f), false, fontSize: 8);
         _btnAddBot.Pressed += () => NetworkManager.Instance.HostAddBot();
 
-        _btnRemoveBot = CreateMenuButton(panel, "- XÓA BOT", new Vector2(500f, 212f), new Vector2(102f, 28f), false);
+        _btnRemoveBot = CreateMenuButton(panel, "- XÓA BOT", new Vector2(500f, 212f), new Vector2(102f, 28f), false, fontSize: 8);
         _btnRemoveBot.Pressed += () => NetworkManager.Instance.HostRemoveLastBot();
 
-        var btnGender = CreateMenuButton(panel, "ĐỔI NHÂN VẬT (NAM/NỮ)", new Vector2(42f, 256f), new Vector2(162f, 28f), false);
+        var btnGender = CreateMenuButton(panel, "ĐỔI NHÂN VẬT (NAM/NỮ)", new Vector2(38f, 256f), new Vector2(166f, 28f), false, fontSize: 8);
         btnGender.Pressed += () => NetworkManager.Instance.RequestToggleLocalGender();
 
-        _btnComboToggle = CreateMenuButton(panel, "MAP: NGẪU NHIÊN (A/B)", new Vector2(212f, 256f), new Vector2(166f, 28f), false);
+        _btnComboToggle = CreateMenuButton(panel, "MAP: NGẪU NHIÊN (A/B)", new Vector2(212f, 256f), new Vector2(166f, 28f), false, fontSize: 8);
         _btnComboToggle.Pressed += () =>
         {
             GameSession.Instance.SelectedCombination = GameSession.Instance.SelectedCombination switch
@@ -391,28 +420,25 @@ public partial class MainMenuUI : CanvasLayer
             RefreshLobbyUi();
         };
 
-        _btnStartLanMatch = CreateMenuButton(panel, "BẮT ĐẦU VÁN ĐẤU", new Vector2(390f, 248f), new Vector2(212f, 40f), true);
+        _btnStartLanMatch = CreateMenuButton(panel, "BẮT ĐẦU VÁN ĐẤU", new Vector2(390f, 252f), new Vector2(212f, 38f), true, fontSize: 9);
         _btnStartLanMatch.Pressed += () => HostStartLanMatchRequested?.Invoke();
 
-        var btnLeave = CreateMenuButton(panel, "← RỜI PHÒNG", new Vector2(42f, 294f), new Vector2(162f, 28f), false);
+        var btnLeave = CreateMenuButton(panel, "← RỜI PHÒNG", new Vector2(38f, 294f), new Vector2(166f, 28f), false, fontSize: 8);
         btnLeave.Pressed += () =>
         {
             NetworkManager.Instance.CloseLanSession();
             ShowScreen(_panelMultiplayerChoice);
         };
-
-        return panel;
     }
 
-    private Control BuildJoinDialogPanel()
+    private void BuildJoinDialogPanel(Control panel)
     {
-        var panel = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(panel, "04 / VÀO PHÒNG LAN");
 
         var border = new ColorRect
         {
             Color = new Color("ffd166"),
-            Position = new Vector2(118f, 90f),
+            Position = new Vector2(128f, 90f),
             Size = new Vector2(384f, 224f)
         };
         panel.AddChild(border);
@@ -420,7 +446,7 @@ public partial class MainMenuUI : CanvasLayer
         var box = new ColorRect
         {
             Color = new Color("132030"),
-            Position = new Vector2(120f, 92f),
+            Position = new Vector2(130f, 92f),
             Size = new Vector2(380f, 220f)
         };
         panel.AddChild(box);
@@ -428,7 +454,8 @@ public partial class MainMenuUI : CanvasLayer
         var modalTitle = new Label
         {
             Text = "KẾT NỐI PHÒNG LAN",
-            Position = new Vector2(140f, 102f),
+            Position = new Vector2(150f, 102f),
+            Size = new Vector2(340f, 20f),
             Modulate = new Color("ffd166")
         };
         modalTitle.AddThemeFontSizeOverride("font_size", 12);
@@ -437,7 +464,8 @@ public partial class MainMenuUI : CanvasLayer
         var lblIp = new Label
         {
             Text = "ĐỊA CHỈ IP MẠNG NỘI BỘ (BẮT BUỘC):",
-            Position = new Vector2(140f, 126f),
+            Position = new Vector2(150f, 126f),
+            Size = new Vector2(340f, 16f),
             Modulate = new Color("a8dadc")
         };
         lblIp.AddThemeFontSizeOverride("font_size", 9);
@@ -447,7 +475,7 @@ public partial class MainMenuUI : CanvasLayer
         {
             Text = "127.0.0.1",
             PlaceholderText = "VD: 192.168.1.10",
-            Position = new Vector2(140f, 144f),
+            Position = new Vector2(150f, 144f),
             Size = new Vector2(340f, 26f)
         };
         panel.AddChild(_ipInput);
@@ -455,7 +483,8 @@ public partial class MainMenuUI : CanvasLayer
         var lblPort = new Label
         {
             Text = "CỔNG (KHÔNG BẮT BUỘC — Mặc định 7777):",
-            Position = new Vector2(140f, 178f),
+            Position = new Vector2(150f, 178f),
+            Size = new Vector2(340f, 16f),
             Modulate = new Color("a8dadc")
         };
         lblPort.AddThemeFontSizeOverride("font_size", 9);
@@ -465,7 +494,7 @@ public partial class MainMenuUI : CanvasLayer
         {
             Text = "",
             PlaceholderText = "Để trống nếu dùng cổng mặc định (7777)",
-            Position = new Vector2(140f, 196f),
+            Position = new Vector2(150f, 196f),
             Size = new Vector2(340f, 26f)
         };
         panel.AddChild(_portInput);
@@ -473,15 +502,17 @@ public partial class MainMenuUI : CanvasLayer
         _joinErrorLabel = new Label
         {
             Text = "",
-            Position = new Vector2(140f, 226f),
-            Size = new Vector2(340f, 18f),
+            Position = new Vector2(150f, 226f),
+            Size = new Vector2(340f, 20f),
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            ClipText = true,
             Modulate = new Color("ff6b6b"),
             Visible = false
         };
         _joinErrorLabel.AddThemeFontSizeOverride("font_size", 8);
         panel.AddChild(_joinErrorLabel);
 
-        var btnConnect = CreateMenuButton(panel, "KẾT NỐI", new Vector2(140f, 250f), new Vector2(160f, 36f), true);
+        var btnConnect = CreateMenuButton(panel, "KẾT NỐI", new Vector2(150f, 254f), new Vector2(162f, 36f), true, fontSize: 9);
         btnConnect.Pressed += () =>
         {
             _joinErrorLabel.Visible = false;
@@ -501,22 +532,19 @@ public partial class MainMenuUI : CanvasLayer
             }
         };
 
-        var btnCancel = CreateMenuButton(panel, "HỦY", new Vector2(320f, 250f), new Vector2(160f, 36f), false);
+        var btnCancel = CreateMenuButton(panel, "HỦY", new Vector2(328f, 254f), new Vector2(162f, 36f), false, fontSize: 9);
         btnCancel.Pressed += () => ShowScreen(_panelMultiplayerChoice);
-
-        return panel;
     }
 
-    private Control BuildSettingsPanel()
+    private void BuildSettingsPanel(Control panel)
     {
-        var panel = new Control { Size = new Vector2(640f, 360f) };
         AddBadge(panel, "05 / CÀI ĐẶT");
 
         var card = new ColorRect
         {
             Color = new Color(0.08f, 0.13f, 0.20f, 0.90f),
             Position = new Vector2(42f, 92f),
-            Size = new Vector2(348f, 224f)
+            Size = new Vector2(348f, 226f)
         };
         panel.AddChild(card);
 
@@ -544,57 +572,74 @@ public partial class MainMenuUI : CanvasLayer
         });
         _brightnessValueLabel.Text = $"{Mathf.RoundToInt(GameSession.Instance.Brightness * 100f)}%";
 
-        var btnTrajectory = CreateMenuButton(
+        // Symmetric equal-width toggle buttons cleanly inset 12px inside the left card (x=54..378, width=324)
+        _btnTrajectory = CreateMenuButton(
             panel,
-            "QUỸ ĐẠO DỰ ĐOÁN NHẢY: BẬT",
+            "",
             new Vector2(54f, 214f),
-            new Vector2(322f, 28f),
-            false);
-        btnTrajectory.Pressed += () =>
+            new Vector2(324f, 28f),
+            false,
+            fontSize: 8);
+        _btnTrajectory.Pressed += () =>
         {
             GameSession.Instance.ShowTrajectoryPreview = !GameSession.Instance.ShowTrajectoryPreview;
-            btnTrajectory.Text = GameSession.Instance.ShowTrajectoryPreview
-                ? "QUỸ ĐẠO DỰ ĐOÁN NHẢY: BẬT"
-                : "QUỸ ĐẠO DỰ ĐOÁN NHẢY: TẮT";
+            RefreshSettingsUi();
         };
 
-        var btnSelectGender = CreateMenuButton(
+        _btnSelectGender = CreateMenuButton(
             panel,
-            "NHÂN VẬT MẶC ĐỊNH: NAM (MALE EXPLORER)",
+            "",
             new Vector2(54f, 248f),
-            new Vector2(322f, 28f),
-            false);
-        btnSelectGender.Pressed += () =>
+            new Vector2(324f, 28f),
+            false,
+            fontSize: 8);
+        _btnSelectGender.Pressed += () =>
         {
             var slot0 = GameSession.Instance.Slots[0];
             slot0.Gender = slot0.Gender == CharacterGender.Male ? CharacterGender.Female : CharacterGender.Male;
-            btnSelectGender.Text = slot0.Gender == CharacterGender.Male
-                ? "NHÂN VẬT MẶC ĐỊNH: NAM (MALE EXPLORER)"
-                : "NHÂN VẬT MẶC ĐỊNH: NỮ (FEMALE EXPLORER)";
+            RefreshSettingsUi();
         };
 
         var controlsLbl = new Label
         {
             Text = "ĐIỀU KHIỂN: A / D (Đi & Hướng) · SPACE/W (Tích lực) · Nhả A/D trước: Hủy",
-            Position = new Vector2(54f, 288f),
-            Size = new Vector2(324f, 20f),
+            Position = new Vector2(54f, 286f),
+            Size = new Vector2(324f, 24f),
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Modulate = new Color("a8dadc")
         };
         controlsLbl.AddThemeFontSizeOverride("font_size", 8);
         panel.AddChild(controlsLbl);
 
-        // Right-side Apply & Back buttons matching Fig 1.6-06
-        var btnApply = CreateMenuButton(panel, "ÁP DỤNG", new Vector2(414f, 224f), new Vector2(180f, 38f), true);
+        // Right-side Apply & Back buttons cleanly separated by 24px gap from card right edge (x=390 -> 414..594)
+        var btnApply = CreateMenuButton(panel, "ÁP DỤNG", new Vector2(414f, 224f), new Vector2(180f, 38f), true, fontSize: 9);
         btnApply.Pressed += () =>
         {
             GameSession.Instance.PlaySfx("sfx_item", 1.1f, 0.5f);
             ShowScreen(_panelMain);
         };
 
-        var btnBack = CreateMenuButton(panel, "QUAY LẠI", new Vector2(414f, 272f), new Vector2(180f, 38f), false);
+        var btnBack = CreateMenuButton(panel, "QUAY LẠI", new Vector2(414f, 272f), new Vector2(180f, 38f), false, fontSize: 9);
         btnBack.Pressed += () => ShowScreen(_panelMain);
 
-        return panel;
+        RefreshSettingsUi();
+    }
+
+    private void RefreshSettingsUi()
+    {
+        if (_btnTrajectory != null)
+        {
+            _btnTrajectory.Text = GameSession.Instance.ShowTrajectoryPreview
+                ? "QUỸ ĐẠO DỰ ĐOÁN NHẢY: BẬT"
+                : "QUỸ ĐẠO DỰ ĐOÁN NHẢY: TẮT";
+        }
+        if (_btnSelectGender != null)
+        {
+            var gender = GameSession.Instance.Slots[0].Gender;
+            _btnSelectGender.Text = gender == CharacterGender.Male
+                ? "NHÂN VẬT MẶC ĐỊNH: NAM (EXPLORER)"
+                : "NHÂN VẬT MẶC ĐỊNH: NỮ (EXPLORER)";
+        }
     }
 
     private static void AddSliderRow(
@@ -630,14 +675,15 @@ public partial class MainMenuUI : CanvasLayer
 
         valueLabel = new Label
         {
-            Text = $"{Mathf.RoundToInt(initialVal * 100f)}%",
-            Position = new Vector2(334f, y),
-            Size = new Vector2(44f, 20f),
             HorizontalAlignment = HorizontalAlignment.Right,
+            ClipText = true,
             Modulate = new Color("ffd166")
         };
-        valueLabel.AddThemeFontSizeOverride("font_size", 9);
         panel.AddChild(valueLabel);
+        valueLabel.AddThemeFontSizeOverride("font_size", 9);
+        valueLabel.Text = $"{Mathf.RoundToInt(initialVal * 100f)}%";
+        valueLabel.Position = new Vector2(334f, y);
+        valueLabel.Size = new Vector2(44f, 20f);
     }
 
     public void RefreshLobbyUi()
@@ -668,7 +714,7 @@ public partial class MainMenuUI : CanvasLayer
                 if (slot.IsOccupied)
                 {
                     string role = slot.IsBot
-                        ? "AI BOT (Tự leo & tranh Đích)"
+                        ? "AI BOT"
                         : (i == 0 ? "CHỦ PHÒNG" : $"NGƯỜI CHƠI ({slot.PeerId})");
                     _slotLabels[i].Text = $"{role} · [{genderStr}]";
                     _slotLabels[i].Modulate = slot.IsBot ? new Color("90e0ef") : new Color("f8f9fa");
@@ -689,9 +735,9 @@ public partial class MainMenuUI : CanvasLayer
 
         string comboText = GameSession.Instance.SelectedCombination switch
         {
-            MapCombination.CombinationA_JungleThenRock => "MAP: TỔ HỢP A (RỪNG→NÚI→ĐỀN)",
-            MapCombination.CombinationB_RockThenJungle => "MAP: TỔ HỢP B (NÚI→RỪNG→ĐỀN)",
-            _ => "MAP: NGẪU NHIÊN (A / B)"
+            MapCombination.CombinationA_JungleThenRock => "MAP: A (RỪNG→NÚI→ĐỀN)",
+            MapCombination.CombinationB_RockThenJungle => "MAP: B (NÚI→RỪNG→ĐỀN)",
+            _ => "MAP: NGẪU NHIÊN (A/B)"
         };
         _btnComboToggle.Text = comboText;
 
@@ -739,16 +785,20 @@ public partial class MainMenuUI : CanvasLayer
         parent.AddChild(lbl);
     }
 
-    private static Button CreateMenuButton(Control parent, string text, Vector2 pos, Vector2 size, bool highlightGold)
+    private static Button CreateMenuButton(Control parent, string text, Vector2 pos, Vector2 size, bool highlightGold, int fontSize = 9)
     {
+        // Attach to live SceneTree FIRST, then apply font_size/stylebox/ClipText BEFORE Text & Size!
+        // Prevents Godot from latching onto default font_size=16 minimum bounds and stretching buttons.
         var btn = new Button
         {
-            Text = text,
-            Position = pos,
-            Size = size,
-            Alignment = HorizontalAlignment.Left
+            Alignment = HorizontalAlignment.Left,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            CustomMinimumSize = size
         };
-        btn.AddThemeFontSizeOverride("font_size", 9);
+        parent.AddChild(btn);
+
+        btn.AddThemeFontSizeOverride("font_size", fontSize);
         btn.AddThemeColorOverride("font_color", highlightGold ? new Color("fff3b0") : new Color("e0fbfc"));
         btn.AddThemeColorOverride("font_hover_color", Colors.White);
 
@@ -764,7 +814,9 @@ public partial class MainMenuUI : CanvasLayer
         btn.AddThemeStyleboxOverride("disabled", disabledStyle);
         btn.AddThemeStyleboxOverride("focus", hoverStyle);
 
-        parent.AddChild(btn);
+        btn.Text = text;
+        btn.Position = pos;
+        btn.Size = size;
         return btn;
     }
 
@@ -790,10 +842,11 @@ public partial class MainMenuUI : CanvasLayer
     /// </summary>
     private partial class MenuBackdropCanvas : Control
     {
+        // Kept strictly clear of top-left header badge/title/subtitle region (x=36..270, y=10..80)
         private static readonly Vector2[] StarCoords =
         [
-            new(58, 26), new(188, 42), new(284, 24), new(368, 52), new(420, 30),
-            new(560, 44), new(605, 82), new(340, 96), new(142, 86), new(246, 68)
+            new(284, 24), new(328, 46), new(372, 26), new(420, 30),
+            new(560, 44), new(605, 82), new(356, 74), new(582, 24), new(404, 84)
         ];
 
         public override void _Draw()

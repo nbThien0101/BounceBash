@@ -7,12 +7,12 @@
 ## 1. Thiết kế Map Núi Đá (`M-M0` & `M-M1`)
 
 ### 1.1. `M-M0` — `Rock_Tier0` (`Núi0 · Hành lang đá (Nhập môn)`, Sector 1 — Tổ hợp B)
-- Trại xuất phát `E` (`320, -32, 340×24`), bệ đá phân tán có nhịp dễ đọc, bệ nghỉ `R` (`148, -296`), bệ đỡ rơi `F` (`322, -378`), tường nảy bên phải `W` (`586, -610`) và giới thiệu **bệ trơn `L` đầu tiên** (`314, -546, LowFrictionL`) đặt ngay phía trên `F` để người chơi làm quen trượt quán tính an toàn.
-- **Bot NavGraph:** 9 node (`ENTRY → S1 → S2 → R → F → S3 → L → S4 → EXIT`), bot tự ổn định đà trượt trên bề mặt `L` trước khi tích lực nhảy tiếp (`T8.1 PASS`).
+- Trại xuất phát đá trần `E` (`320, -24, 360×24`), bệ đá xám trần OPP (Row 1, không cỏ rêu) phân tán có nhịp dễ đọc, bệ nghỉ `R` (`148, -294`), bệ đỡ rơi `F` (`322, -380`), tường nảy bên phải `W` (`586, -616`), giới thiệu **bệ trơn băng đá `L` đầu tiên** (`314, -554, LowFrictionL`, kèm cụm tinh thể pha lê xanh OPP 2 bên) đặt ngay phía trên `F`, và bước áp đỉnh lệch tâm `S4 / EXIT` (`168, -648`) bật thẳng lên Cổng Đá Sector 2 (`320, -738`).
+- **Bot NavGraph:** 8 node (`ENTRY → S1 → S2 → R → F → S3 → L → EXIT`) nối liền mạch lên `Forest1`, bot tự ổn định đà trượt trên bề mặt `L` trước khi tích lực nhảy tiếp (`T8.1 PASS`, `T9.2 PASS`).
 
 ### 1.2. `M-M1` — `Rock_Tier1` (`Núi1 · Khe hẹp & Bệ trơn (Thử thách)`, Sector 2 — Tổ hợp A)
-- Bệ đá hẹp và bất quy tắc (`96–104 px`), bổ sung **đà trần nảy `C`** (`104, -412, 88×20`) ép cú nhảy chếch góc khỏi `R`, **vách nảy phải `W`** (`584, -624, 20×152`), **bệ trơn `L`** (`314, -550, LowFrictionL`) có **bệ đỡ `F`** (`326, -382`) phía dưới, cùng các bệ phụ thoát body-block (`ESC_L`, `ESC_R`, `I_TOP_L`) và các anchor item phân tán ngẫu nhiên (`DirectionLock`, `Recovery`, `KineticNullifier`).
-- **Bot NavGraph:** 9 node (`ENTRY → S1 → S2 → R → F → S3 → L → S4 → EXIT`), đã vượt trọn vẹn trong Godot 4.7.2 (`T8.2 PASS`).
+- Khởi đầu trên **Cổng Đá Thống Nhất `E`** (`320, -18, 184×18`) đặt trước vòm đá OPP, bệ đá hẹp và bất quy tắc (`96–104 px`), bổ sung **đà trần nảy `C`** (`104, -412, 88×20`) ép cú nhảy chếch góc khỏi `R`, **vách nảy phải `W`** (`584, -624, 20×152`), **bệ trơn băng đá `L`** (`314, -554, LowFrictionL`) có **bệ đỡ `F`** (`326, -380`) phía dưới, bước áp đỉnh `S4 / EXIT` (`168, -648`) bật thẳng lên **Cổng Đền Cổ** (`320, -1458`), cùng các bệ phụ thoát body-block (`ESC_L`, `ESC_R`, `I_TOP_L`) và các anchor item phân tán ngẫu nhiên (`DirectionLock`, `Recovery`, `KineticNullifier`).
+- **Bot NavGraph:** 8 node (`ENTRY → S1 → S2 → R → F → S3 → L → EXIT`), nối liền mạch giữa `Forest0` và `Temple`, đã vượt trọn vẹn (`T8.2 PASS`, `T9.1 PASS`).
 
 ---
 
