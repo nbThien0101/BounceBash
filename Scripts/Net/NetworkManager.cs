@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using BounceBash.Core;
 using Godot;
@@ -29,6 +30,7 @@ public partial class NetworkManager : Node
     public string StatusMessage { get; private set; } = "Chưa kết nối LAN";
 
     public event Action? LobbyUpdated;
+    public event Action<string>? ConnectionErrorOccurred;
     public event Action<int, int, int>? MatchStartRequested;
     public event Action<int, float, bool, bool>? ClientInputReceived;
     public event Action<Godot.Collections.Dictionary>? AuthoritativeStateReceived;
@@ -49,19 +51,102 @@ public partial class NetworkManager : Node
     {
         try
         {
-            foreach (var ip in Dns.GetHostEntry(Dns.GetHostName()).AddressList)
+            string? tailscaleIp = null;
+            string? wifiIp = null;
+            string? fallbackIp = null;
+
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip))
+                if (ni.OperationalStatus != OperationalStatus.Up ||
+                    ni.NetworkInterfaceType == NetworkInterfaceType.Loopback)
                 {
-                    return ip.ToString();
+                    continue;
                 }
+
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        !IPAddress.IsLoopback(ua.Address))
+                    {
+                        string ipStr = ua.Address.ToString();
+                        byte[] bytes = ua.Address.GetAddressBytes();
+                        // Tailscale uses CGNAT range 100.64.0.0/10 (100.64.x.x - 100.127.x.x) on utun interfaces
+                        if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+                        {
+                            tailscaleIp = ipStr;
+                        }
+                        else if (ni.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                        {
+                            wifiIp ??= ipStr;
+                        }
+                        else
+                        {
+                            fallbackIp ??= ipStr;
+                        }
+                    }
+                }
+            }
+
+            return tailscaleIp ?? wifiIp ?? fallbackIp ?? "127.0.0.1";
+        }
+        catch
+        {
+            return "127.0.0.1";
+        }
+    }
+
+    public string GetAllLocalIpsDisplay()
+    {
+        try
+        {
+            string? tailscaleIp = null;
+            string? wifiIp = null;
+
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up ||
+                    ni.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                {
+                    continue;
+                }
+
+                foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        !IPAddress.IsLoopback(ua.Address))
+                    {
+                        string ipStr = ua.Address.ToString();
+                        byte[] bytes = ua.Address.GetAddressBytes();
+                        if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+                        {
+                            tailscaleIp = ipStr;
+                        }
+                        else if (ni.Name.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+                        {
+                            wifiIp ??= ipStr;
+                        }
+                    }
+                }
+            }
+
+            if (tailscaleIp != null && wifiIp != null)
+            {
+                return $"IP Tailscale: {tailscaleIp}\nIP Wi-Fi: {wifiIp}";
+            }
+            if (tailscaleIp != null)
+            {
+                return $"IP Tailscale: {tailscaleIp}";
+            }
+            if (wifiIp != null)
+            {
+                return $"IP LAN/Wi-Fi: {wifiIp}";
             }
         }
         catch
         {
-            // Fallback to localhost if offline
+            // Ignore
         }
-        return "127.0.0.1";
+        return $"IP LAN: {GetLocalLanIp()}";
     }
 
     public bool HostLanRoom(int port = DefaultLanPort)
@@ -141,6 +226,7 @@ public partial class NetworkManager : Node
             if (!slot.IsOccupied)
             {
                 slot.IsOccupied = true;
+                slot.IsBot = false;
                 slot.PeerId = (int)id;
                 break;
             }
@@ -180,6 +266,7 @@ public partial class NetworkManager : Node
     {
         StatusMessage = "Kết nối LAN thất bại. Hãy kiểm tra IP và Cổng.";
         CloseLanSession();
+        ConnectionErrorOccurred?.Invoke(StatusMessage);
         LobbyUpdated?.Invoke();
     }
 
@@ -187,7 +274,34 @@ public partial class NetworkManager : Node
     {
         StatusMessage = "Chủ phòng đã đóng phòng LAN.";
         CloseLanSession();
+        ConnectionErrorOccurred?.Invoke(StatusMessage);
         LobbyUpdated?.Invoke();
+    }
+
+    public void HostAddBot()
+    {
+        if (!IsHost)
+        {
+            return;
+        }
+        if (GameSession.Instance.TryAddBotToLobby())
+        {
+            StatusMessage = "Đã thêm AI Bot vào phòng chờ.";
+            BroadcastLobbySlots();
+        }
+    }
+
+    public void HostRemoveLastBot()
+    {
+        if (!IsHost)
+        {
+            return;
+        }
+        if (GameSession.Instance.TryRemoveLastBotFromLobby())
+        {
+            StatusMessage = "Đã xóa 1 AI Bot khỏi phòng chờ.";
+            BroadcastLobbySlots();
+        }
     }
 
     public void RequestToggleLocalGender()
@@ -241,17 +355,19 @@ public partial class NetworkManager : Node
         var occupied = new Godot.Collections.Array<bool>();
         var peerIds = new Godot.Collections.Array<int>();
         var genders = new Godot.Collections.Array<int>();
+        var isBots = new Godot.Collections.Array<bool>();
 
         foreach (var s in GameSession.Instance.Slots)
         {
             occupied.Add(s.IsOccupied);
             peerIds.Add(s.PeerId);
             genders.Add((int)s.Gender);
+            isBots.Add(s.IsBot);
         }
 
         if (IsLanActive)
         {
-            Rpc(MethodName.RpcSyncLobbySlots, occupied, peerIds, genders);
+            Rpc(MethodName.RpcSyncLobbySlots, occupied, peerIds, genders, isBots);
         }
         LobbyUpdated?.Invoke();
     }
@@ -260,13 +376,15 @@ public partial class NetworkManager : Node
     private void RpcSyncLobbySlots(
         Godot.Collections.Array<bool> occupied,
         Godot.Collections.Array<int> peerIds,
-        Godot.Collections.Array<int> genders)
+        Godot.Collections.Array<int> genders,
+        Godot.Collections.Array<bool> isBots)
     {
         for (int i = 0; i < GameSession.Instance.Slots.Count && i < occupied.Count; i++)
         {
             GameSession.Instance.Slots[i].IsOccupied = occupied[i];
             GameSession.Instance.Slots[i].PeerId = peerIds[i];
             GameSession.Instance.Slots[i].Gender = (CharacterGender)genders[i];
+            GameSession.Instance.Slots[i].IsBot = i < isBots.Count && isBots[i];
         }
         LobbyUpdated?.Invoke();
     }

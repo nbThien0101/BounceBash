@@ -28,7 +28,6 @@ window/size/viewport_height=360
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="canvas_items"
-window/stretch/aspect="keep"
 window/stretch/scale_mode="integer"
 
 [dotnet]
@@ -37,7 +36,6 @@ project/assembly_name="BounceBash"
 
 [physics]
 
-common/physics_ticks_per_second=60
 2d/default_gravity=925.7
 
 [rendering]

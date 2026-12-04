@@ -1,0 +1,483 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BounceBash.AI;
+using BounceBash.Camera;
+using BounceBash.Core;
+using BounceBash.Gameplay;
+using BounceBash.Level;
+using BounceBash.Player;
+using Godot;
+
+namespace BounceBash.QA;
+
+/// <summary>
+/// Automated Headless QA Suite for TV3 Deliverables (ASS2 Section 5 M-T-QA + Section 8 + GDD v1.0.1):
+/// Runs inside real Godot 4.7 physics & scene tree to verify:
+/// 1. Temple Roof Cap & HUD non-overlap framing (G, Elixir, S4, S3, F_L, F_R all inside locked 640x360 frame)
+/// 2. GoalZone 2-4 player simulated positions: 10s hold, 2P/3P/4P contested pause, resume, leave reset, Solo instant win
+/// 3. Collapsing Platform (T) lifecycle: Ready -> Triggered (1.5s) -> Collapsed (4.0s) -> Restoring (0.5s + overlap defer) -> Ready
+/// 4. Cyclic Charge Min-Max-Min + No Straight Jump + Direction Lock cancel (D-08 & D-09)
+/// 5. Real physics climb & return path from F_L -> S3_L -> S4_L -> GoalZone using BotController legal inputs ONLY
+/// 6. Camera High-water Mark & Respawn Delay 0s + Ghost 1.0s verification (D-07)
+/// </summary>
+public partial class TempleQaSuite : Node2D
+{
+    private MapAssembler _map = null!;
+    private GoalZone _goalZone = null!;
+    private CameraRig _camera = null!;
+    private ItemSystem _items = null!;
+    private Node2D _playersRoot = null!;
+
+    private int _passed;
+    private int _failed;
+    private bool _started;
+
+    public override void _Ready()
+    {
+        _map = new MapAssembler { Name = "QaMap" };
+        AddChild(_map);
+
+        _goalZone = new GoalZone { Name = "QaGoalZone" };
+        AddChild(_goalZone);
+
+        _items = new ItemSystem { Name = "QaItems" };
+        AddChild(_items);
+
+        _camera = new CameraRig { Name = "QaCamera" };
+        AddChild(_camera);
+
+        _playersRoot = new Node2D { Name = "QaPlayers" };
+        AddChild(_playersRoot);
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        if (_started)
+        {
+            return;
+        }
+        _started = true;
+
+        GD.Print("=================================================================");
+        GD.Print(" BOUNCE BASH — TV3 AUTOMATED QA SUITE (GDD v1.0.1 / ASS2 M-T-QA)");
+        GD.Print("=================================================================");
+
+        try
+        {
+            Test1_TempleRoofCapAndFraming();
+            Test2_GoalZoneTwoToFourPositions();
+            Test3_CollapsingPlatformLifecycle();
+            Test4_CyclicChargeAndDirectionLockCancel();
+            Test5_BotLegalPhysicsReturnClimbAndContest();
+            Test6_RespawnDelayZeroAndGhostAndCameraHwm();
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            GD.PrintErr($"[EXCEPTION] {ex}");
+        }
+
+        GD.Print("=================================================================");
+        GD.Print($" QA SUMMARY: {_passed} PASSED, {_failed} FAILED");
+        GD.Print("=================================================================");
+        GetTree().Quit(_failed == 0 ? 0 : 1);
+    }
+
+    private void AssertTrue(bool condition, string name, string detail = "")
+    {
+        if (condition)
+        {
+            _passed++;
+            GD.Print($"[PASS] {name}" + (string.IsNullOrEmpty(detail) ? "" : $" — {detail}"));
+        }
+        else
+        {
+            _failed++;
+            GD.PrintErr($"[FAIL] {name}" + (string.IsNullOrEmpty(detail) ? "" : $" — {detail}"));
+        }
+    }
+
+    private void ClearPlayers()
+    {
+        foreach (Node child in _playersRoot.GetChildren())
+        {
+            _playersRoot.RemoveChild(child);
+            child.Free();
+        }
+    }
+
+    private PlayerController SpawnTestPlayer(int slot, Vector2 pos, bool isBot = false)
+    {
+        var p = new PlayerController
+        {
+            Name = $"QaP{slot + 1}",
+            SlotIndex = slot,
+            PeerId = isBot ? -100 - slot : slot + 1,
+            PlayerTag = $"P{slot + 1}",
+            TagColor = GameSession.PlayerPalette[slot % 4],
+            Gender = slot % 2 == 0 ? CharacterGender.Male : CharacterGender.Female,
+            IsBot = isBot,
+            GlobalPosition = pos
+        };
+        _playersRoot.AddChild(p);
+        return p;
+    }
+
+    private void Test1_TempleRoofCapAndFraming()
+    {
+        _map.BuildTower(20261204, MapCombination.CombinationA_JungleThenRock);
+        _goalZone.ConfigureGoalPedestal(_map.GoalZonePosition);
+        _camera.ResetCamera(0f, _map.TowerTopY);
+
+        // Simulate Solo camera auto-scrolling far past the top to verify Roof Cap lock (D-05)
+        ClearPlayers();
+        var p1 = SpawnTestPlayer(0, _map.GoalZonePosition + new Vector2(0f, -20f));
+        for (int i = 0; i < 600; i++)
+        {
+            _camera.UpdateCamera(0.1f, [p1], GameMode.SinglePlayer);
+        }
+
+        AssertTrue(_camera.IsAtRoofCap, "T1.1 Solo Camera locks cleanly at Roof Cap",
+            $"TopEdgeY={_camera.TopEdgeY:0.0}, BottomEdgeY={_camera.BottomEdgeY:0.0}");
+
+        float hudBottomY = _camera.TopEdgeY + 42f;
+        float goalTopY = _goalZone.ZoneBoundsGlobal.Position.Y;
+        float goalBottomY = _goalZone.ZoneBoundsGlobal.End.Y;
+
+        AssertTrue(goalTopY >= hudBottomY, "T1.2 GoalZone box stays below 42px Top HUD at Roof Cap",
+            $"GoalTopY={goalTopY:0.0} >= HudBottomY={hudBottomY:0.0}");
+
+        // Verify both recovery ledges F_L & F_R and return ledges S3/S4 sit inside locked Roof Cap frame
+        var templeMod = _map.ActiveModules[2];
+        var flNode = templeMod.NavNodes.First(n => n.NodeId.EndsWith("_F_L"));
+        var frNode = templeMod.NavNodes.First(n => n.NodeId.EndsWith("_F_R"));
+        var s3lNode = templeMod.NavNodes.First(n => n.NodeId.EndsWith("_S3_L"));
+        var s4lNode = templeMod.NavNodes.First(n => n.NodeId.EndsWith("_S4_L"));
+
+        float safeBottom = _camera.BottomEdgeY - GameSession.Instance.Tuning.RespawnSafeMarginBottom;
+        AssertTrue(
+            flNode.GlobalPos.Y <= safeBottom && frNode.GlobalPos.Y <= safeBottom,
+            "T1.3 Recovery ledges F_L & F_R sit inside Roof Cap safe margin",
+            $"F_L.Y={flNode.GlobalPos.Y:0.0}, F_R.Y={frNode.GlobalPos.Y:0.0} <= SafeBottom={safeBottom:0.0}");
+
+        AssertTrue(
+            s3lNode.GlobalPos.Y > hudBottomY && s4lNode.GlobalPos.Y > hudBottomY && goalBottomY < _camera.BottomEdgeY,
+            "T1.4 Full summit arena (G, S4, S3, F) simultaneously framed in Roof Cap",
+            $"S3={s3lNode.GlobalPos.Y:0.0}, S4={s4lNode.GlobalPos.Y:0.0}, G={goalBottomY:0.0}");
+    }
+
+    private void Test2_GoalZoneTwoToFourPositions()
+    {
+        _map.BuildTower(20261204, MapCombination.CombinationA_JungleThenRock);
+        _goalZone.ConfigureGoalPedestal(_map.GoalZonePosition);
+        Vector2 insideGoal = _map.GoalZonePosition;
+        Vector2 outsideGoal = _map.GoalZonePosition + new Vector2(-160f, 58f);
+
+        // 2.1 Solo immediate touch wins with no 10s hold timer (D-05)
+        ClearPlayers();
+        var soloP = SpawnTestPlayer(0, insideGoal);
+        _goalZone.EvaluateGoalZone(0.016f, [soloP], GameMode.SinglePlayer);
+        AssertTrue(_goalZone.Winner == soloP, "T2.1 Solo touches Elixir and wins immediately without hold timer");
+
+        // 2.2 PvP 4-player GoalZone QA (D-01: 10.0s hold, contested pause, leave reset)
+        _goalZone.ConfigureGoalPedestal(_map.GoalZonePosition);
+        ClearPlayers();
+        var p1 = SpawnTestPlayer(0, insideGoal + new Vector2(-20f, 0f));
+        var p2 = SpawnTestPlayer(1, outsideGoal);
+        var p3 = SpawnTestPlayer(2, outsideGoal + new Vector2(10f, 0f));
+        var p4 = SpawnTestPlayer(3, outsideGoal + new Vector2(20f, 0f));
+        var fourPlayers = new List<PlayerController> { p1, p2, p3, p4 };
+
+        AssertTrue(Mathf.IsEqualApprox(p1.PersonalGoalTimer, 10.0f, 0.01f),
+            "T2.2 Default GoalHoldTimeSeconds is 10.0s (GDD v1.0.1 D-01)",
+            $"P1 Timer={p1.PersonalGoalTimer:0.00}s");
+
+        // P1 holds alone for 3.0s -> 7.0s remaining
+        for (int i = 0; i < 30; i++)
+        {
+            _goalZone.EvaluateGoalZone(0.1f, fourPlayers, GameMode.PvPDefault);
+        }
+        AssertTrue(!_goalZone.IsContested && _goalZone.CurrentHolder == p1 && Mathf.IsEqualApprox(p1.PersonalGoalTimer, 7.0f, 0.05f),
+            "T2.3 Solo holder counts down from 10.0s to 7.0s",
+            $"P1 Timer={p1.PersonalGoalTimer:0.00}s");
+
+        // P2 enters -> CONTESTED (2 players), P1 timer pauses at 7.0s
+        p2.GlobalPosition = insideGoal + new Vector2(20f, 0f);
+        for (int i = 0; i < 20; i++)
+        {
+            _goalZone.EvaluateGoalZone(0.1f, fourPlayers, GameMode.PvPDefault);
+        }
+        AssertTrue(_goalZone.IsContested && _goalZone.ActiveOccupantCount == 2 && Mathf.IsEqualApprox(p1.PersonalGoalTimer, 7.0f, 0.05f),
+            "T2.4 2-player CONTESTED pauses and preserves P1 progress",
+            $"Occupants={_goalZone.ActiveOccupantCount}, P1 Timer={p1.PersonalGoalTimer:0.00}s");
+
+        // P3 & P4 also enter -> 4-player CONTESTED, P1 timer still preserved at 7.0s
+        p3.GlobalPosition = insideGoal + new Vector2(-40f, 0f);
+        p4.GlobalPosition = insideGoal + new Vector2(40f, 0f);
+        for (int i = 0; i < 15; i++)
+        {
+            _goalZone.EvaluateGoalZone(0.1f, fourPlayers, GameMode.PvPDefault);
+        }
+        AssertTrue(_goalZone.IsContested && _goalZone.ActiveOccupantCount == 4 && Mathf.IsEqualApprox(p1.PersonalGoalTimer, 7.0f, 0.05f),
+            "T2.5 4-player CONTESTED pauses and preserves progress",
+            $"Occupants={_goalZone.ActiveOccupantCount}, P1 Timer={p1.PersonalGoalTimer:0.00}s");
+
+        // P2, P3, P4 leave -> P1 resumes countdown from 7.0s to 5.0s
+        p2.GlobalPosition = outsideGoal;
+        p3.GlobalPosition = outsideGoal;
+        p4.GlobalPosition = outsideGoal;
+        for (int i = 0; i < 20; i++)
+        {
+            _goalZone.EvaluateGoalZone(0.1f, fourPlayers, GameMode.PvPDefault);
+        }
+        AssertTrue(!_goalZone.IsContested && Mathf.IsEqualApprox(p1.PersonalGoalTimer, 5.0f, 0.05f),
+            "T2.6 When contesters leave, P1 resumes from paused 7.0s -> 5.0s",
+            $"P1 Timer={p1.PersonalGoalTimer:0.00}s");
+
+        // P1 knocked out of GoalZone -> P1 timer resets to 10.0s!
+        p1.GlobalPosition = outsideGoal;
+        _goalZone.EvaluateGoalZone(0.1f, fourPlayers, GameMode.PvPDefault);
+        AssertTrue(Mathf.IsEqualApprox(p1.PersonalGoalTimer, 10.0f, 0.01f),
+            "T2.7 Knocking holder out of GoalZone resets personal timer to 10.0s",
+            $"P1 Timer={p1.PersonalGoalTimer:0.00}s");
+
+        // P2 re-enters and holds full 10.0s -> P2 wins!
+        p2.GlobalPosition = insideGoal;
+        for (int i = 0; i < 101; i++)
+        {
+            _goalZone.EvaluateGoalZone(0.1f, fourPlayers, GameMode.PvPDefault);
+        }
+        AssertTrue(_goalZone.Winner == p2, "T2.8 Holding GoalZone full 10.0s declares Winner",
+            $"Winner={_goalZone.Winner?.PlayerTag}");
+    }
+
+    private void Test3_CollapsingPlatformLifecycle()
+    {
+        _map.BuildTower(20261204, MapCombination.CombinationA_JungleThenRock);
+        var temple = _map.ActiveModules[2];
+        AssertTrue(temple.CollapsingPlatforms.Count >= 1, "T3.1 Temple includes Collapsing Platform T");
+
+        var trap = temple.CollapsingPlatforms[0];
+        Vector2 topCenter = trap.GlobalPosition + new Vector2(0f, -trap.PlatformSize.Y * 0.5f);
+        ClearPlayers();
+        var p1 = SpawnTestPlayer(0, topCenter);
+
+        // Step 1: Standing on T triggers it
+        trap.Step(0.05f, [p1]);
+        AssertTrue(trap.State == CollapsingPlatformState.Triggered, "T3.2 Stepping on T transitions Ready -> Triggered");
+
+        // Step 2: Player leaves T, shared countdown STILL completes 1.5s -> Collapsed
+        p1.GlobalPosition = topCenter + new Vector2(200f, 0f);
+        for (int i = 0; i < 32; i++)
+        {
+            trap.Step(0.05f, [p1]);
+        }
+        AssertTrue(trap.State == CollapsingPlatformState.Collapsed && !trap.IsSolid,
+            "T3.3 Shared countdown collapses T after 1.5s even after player leaves");
+
+        // Step 3: Wait 4.0s -> Restoring
+        for (int i = 0; i < 82; i++)
+        {
+            trap.Step(0.05f, [p1]);
+        }
+        AssertTrue(trap.State == CollapsingPlatformState.Restoring,
+            "T3.4 Collapsed transitions to Restoring after 4.0s");
+
+        // Step 4: Overlap player during restore -> defers returning to Ready!
+        p1.GlobalPosition = trap.GlobalPosition + new Vector2(0f, 4f);
+        for (int i = 0; i < 15; i++)
+        {
+            trap.Step(0.05f, [p1]);
+        }
+        AssertTrue(trap.State == CollapsingPlatformState.Restoring && !trap.IsSolid,
+            "T3.5 Restoring defers collider while player overlaps (GDD v1.0.1 1.2.3)");
+
+        // Step 5: Player clears overlap -> Ready!
+        p1.GlobalPosition = topCenter + new Vector2(200f, 0f);
+        trap.Step(0.05f, [p1]);
+        AssertTrue(trap.State == CollapsingPlatformState.Ready && trap.IsSolid,
+            "T3.6 Once overlap clears, T restores to Ready");
+    }
+
+    private void Test4_CyclicChargeAndDirectionLockCancel()
+    {
+        _map.BuildTower(20261204, MapCombination.CombinationA_JungleThenRock);
+        ClearPlayers();
+        Vector2 startPos = _map.SpawnPositions[0];
+        var p = SpawnTestPlayer(0, startPos);
+
+        // Start charging with Right held; verify rising 0->1 (0.6s) then falling 1->0 (0.6s)
+        p.NetMoveInput = 1f;
+        p.NetJumpHeld = true;
+        for (int i = 0; i < 36; i++) // 0.6s at 60Hz
+        {
+            p.SimulateTick(1f / 60f, true, [p]);
+        }
+        float peakRatio = p.ChargeRatio;
+        AssertTrue(peakRatio >= 0.90f, "T4.1 Cyclic charge reaches peak near 0.60s", $"peak={peakRatio:0.00}");
+
+        for (int i = 0; i < 18; i++) // +0.3s into descending phase
+        {
+            p.SimulateTick(1f / 60f, true, [p]);
+        }
+        AssertTrue(!p.ChargePhaseIncreasing && p.ChargeRatio < 0.70f,
+            "T4.2 Cyclic charge descends smoothly (Max->Min, no plateau/auto-jump)",
+            $"phaseInc={p.ChargePhaseIncreasing}, ratio={p.ChargeRatio:0.00}");
+
+        // D-08: Release Jump with NO direction held -> cancels jump (no straight jump!)
+        p.NetMoveInput = 0f;
+        p.NetJumpHeld = false;
+        p.NetJumpReleasedBuffer = true;
+        p.SimulateTick(1f / 60f, true, [p]);
+        AssertTrue(p.CurrentState != PlayerState.Airborne && Mathf.Abs(p.Velocity.Y) < 1f,
+            "T4.3 Releasing Jump with no A/D cancels jump (no straight jump - D-08)");
+
+        // D-09: Apply Direction Lock Left (-1), charge with Left held, release -> cancels (does NOT flip Right!)
+        p.ApplyDirectionLock(-1, 10f);
+        p.NetMoveInput = -1f;
+        p.NetJumpHeld = true;
+        for (int i = 0; i < 15; i++)
+        {
+            p.SimulateTick(1f / 60f, true, [p]);
+        }
+        p.NetJumpHeld = false;
+        p.NetJumpReleasedBuffer = true;
+        p.SimulateTick(1f / 60f, true, [p]);
+        AssertTrue(p.CurrentState != PlayerState.Airborne && Mathf.Abs(p.Velocity.X) < 1f,
+            "T4.4 Releasing Jump toward locked direction cancels jump without auto-flip (D-09)");
+    }
+
+    private void Test5_BotLegalPhysicsReturnClimbAndContest()
+    {
+        _map.BuildTower(20261204, MapCombination.CombinationA_JungleThenRock);
+        _goalZone.ConfigureGoalPedestal(_map.GoalZonePosition);
+        ClearPlayers();
+
+        var temple = _map.ActiveModules[2];
+        var flNode = temple.NavNodes.First(n => n.NodeId.EndsWith("_F_L"));
+
+        // Place Bot on Left Recovery Ledge F_L (as if knocked off GoalZone!) and P1 already holding GoalZone
+        var humanInGoal = SpawnTestPlayer(0, _map.GoalZonePosition + new Vector2(20f, 0f), isBot: false);
+        var botOnRecovery = SpawnTestPlayer(1, flNode.GlobalPos, isBot: true);
+        var players = new List<PlayerController> { humanInGoal, botOnRecovery };
+        var botCtrl = new BotController(botOnRecovery, _map, _goalZone, 20261204);
+
+        // Lock camera at Temple Roof Cap
+        _camera.ResetCamera(_map.TempleBaseY - 300f, _map.TowerTopY);
+        _camera.JumpCameraToY(_map.TowerTopY + 360f);
+
+        bool botReachedGoal = false;
+        bool contestedTriggered = false;
+        float maxStepDelta = 0f;
+
+        // Run up to 12 seconds of real 60Hz Godot physics
+        const float dt = 1f / 60f;
+        for (int tick = 0; tick < 720; tick++)
+        {
+            Vector2 prevPos = botOnRecovery.GlobalPosition;
+            botCtrl.StepBot(dt, players);
+            foreach (var p in players)
+            {
+                p.SimulateTick(dt, true, players);
+            }
+            float stepDist = botOnRecovery.GlobalPosition.DistanceTo(prevPos);
+            if (stepDist > maxStepDelta)
+            {
+                maxStepDelta = stepDist;
+            }
+
+            _goalZone.EvaluateGoalZone(dt, players, GameMode.PvEBot);
+            if (_goalZone.ZoneBoundsGlobal.HasPoint(botOnRecovery.GlobalPosition + new Vector2(0f, -12f)))
+            {
+                botReachedGoal = true;
+            }
+            if (_goalZone.IsContested)
+            {
+                contestedTriggered = true;
+                break;
+            }
+        }
+
+        AssertTrue(maxStepDelta < 22f, "T5.1 Bot moves strictly via legal physics (zero teleportation)",
+            $"maxPerTickDisplacement={maxStepDelta:0.00}px");
+        AssertTrue(botReachedGoal && contestedTriggered,
+            "T5.2 Bot climbs Temple LEFT return route F_L->S3_L->S4_L->GoalZone and triggers CONTESTED!",
+            $"botFinalPos=({botOnRecovery.GlobalPosition.X:0},{botOnRecovery.GlobalPosition.Y:0}), goal=({_map.GoalZonePosition.X:0},{_map.GoalZonePosition.Y:0})");
+
+        // Also verify symmetric RIGHT return route F_R -> S3_R -> S4_R -> GoalZone
+        _goalZone.ConfigureGoalPedestal(_map.GoalZonePosition);
+        ClearPlayers();
+        var frNode = temple.NavNodes.First(n => n.NodeId.EndsWith("_F_R"));
+        var botRight = SpawnTestPlayer(1, frNode.GlobalPos, isBot: true);
+        var botRightCtrl = new BotController(botRight, _map, _goalZone, 20261205);
+        bool rightReached = false;
+        for (int tick = 0; tick < 720; tick++)
+        {
+            botRightCtrl.StepBot(dt, [botRight]);
+            botRight.SimulateTick(dt, true, [botRight]);
+            _goalZone.EvaluateGoalZone(dt, [botRight], GameMode.PvEBot);
+            if (_goalZone.ZoneBoundsGlobal.HasPoint(botRight.GlobalPosition + new Vector2(0f, -12f)))
+            {
+                rightReached = true;
+                break;
+            }
+        }
+        AssertTrue(rightReached,
+            "T5.3 Bot climbs Temple RIGHT return route F_R->S3_R->S4_R->GoalZone!",
+            $"botFinalPos=({botRight.GlobalPosition.X:0},{botRight.GlobalPosition.Y:0})");
+
+        // Also verify full Temple climb from Entry (E) -> S1 -> S2 -> R -> F -> S3 -> S4 -> GoalZone!
+        _goalZone.ConfigureGoalPedestal(_map.GoalZonePosition);
+        ClearPlayers();
+        var entryNode = temple.NavNodes.First(n => n.NodeId.EndsWith("_ENTRY"));
+        var botFull = SpawnTestPlayer(1, entryNode.GlobalPos, isBot: true);
+        var botFullCtrl = new BotController(botFull, _map, _goalZone, 20261206);
+        bool fullTempleClimbed = false;
+        for (int tick = 0; tick < 1800; tick++) // up to 30s
+        {
+            botFullCtrl.StepBot(dt, [botFull]);
+            botFull.SimulateTick(dt, true, [botFull]);
+            _goalZone.EvaluateGoalZone(dt, [botFull], GameMode.PvEBot);
+            if (_goalZone.ZoneBoundsGlobal.HasPoint(botFull.GlobalPosition + new Vector2(0f, -12f)))
+            {
+                fullTempleClimbed = true;
+                break;
+            }
+        }
+        AssertTrue(fullTempleClimbed,
+            "T5.4 Full Temple climb from Entry (E) to GoalZone (G) succeeds with real controller physics!",
+            $"botFinalPos=({botFull.GlobalPosition.X:0},{botFull.GlobalPosition.Y:0})");
+    }
+
+    private void Test6_RespawnDelayZeroAndGhostAndCameraHwm()
+    {
+        _map.BuildTower(20261204, MapCombination.CombinationA_JungleThenRock);
+        ClearPlayers();
+
+        var p1 = SpawnTestPlayer(0, _map.TempleQaSpawnPositions[0]);
+        var p2 = SpawnTestPlayer(1, _map.TempleQaSpawnPositions[1]);
+        var players = new List<PlayerController> { p1, p2 };
+
+        _camera.ResetCamera(_map.TempleBaseY - 300f, _map.TowerTopY);
+        float camBefore = _camera.GlobalPosition.Y;
+
+        // Give P2 DirectionLock & KineticNullifier, then drop P2 below camera bottom edge
+        p2.ApplyDirectionLock(1, 10f);
+        p2.ActivateKineticNullifier(8f);
+        p2.GlobalPosition = new Vector2(320f, _camera.BottomEdgeY + 25f);
+
+        LivesRespawnSystem.UpdateMainAuxAndCheckFalls(players, _map.AllRespawnPlatforms, _camera, GameSession.Instance.Tuning, true);
+        _camera.UpdateCamera(0.016f, players, GameMode.PvPDefault);
+
+        AssertTrue(p2.RemainingLives == 2 && p2.GlobalPosition.Y < _camera.BottomEdgeY,
+            "T6.1 Fall deducts 1 life and respawns immediately (Respawn Delay = 0s, D-07)",
+            $"Lives={p2.RemainingLives}, RespawnY={p2.GlobalPosition.Y:0.0}");
+        AssertTrue(p2.IsGhostActive && !p2.HasKineticNullifier && p2.HasDirectionLock,
+            "T6.2 Respawn enables Ghost Mode (1s), clears Nullifier, preserves DirectionLock",
+            $"Ghost={p2.GhostRemaining:0.0}s, Nullifier={p2.HasKineticNullifier}, Lock={p2.HasDirectionLock}");
+        AssertTrue(_camera.GlobalPosition.Y <= camBefore + 0.01f,
+            "T6.3 Shared camera preserves High-water Mark (never scrolls down on fall)",
+            $"CamBefore={camBefore:0.0}, CamAfter={_camera.GlobalPosition.Y:0.0}");
+    }
+}

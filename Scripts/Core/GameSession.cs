@@ -13,6 +13,7 @@ public class PlayerSlotInfo
     public Color TagColor { get; set; } = Colors.Red;
     public CharacterGender Gender { get; set; } = CharacterGender.Male;
     public bool IsOccupied { get; set; }
+    public bool IsBot { get; set; }
 }
 
 /// <summary>
@@ -77,7 +78,29 @@ public partial class GameSession : Node
                 DisplayName = $"P{i + 1}",
                 TagColor = PlayerPalette[i],
                 Gender = i % 2 == 0 ? gender : CharacterGender.Female,
-                IsOccupied = i == 0
+                IsOccupied = i == 0,
+                IsBot = false
+            });
+        }
+    }
+
+    public void SetupSlotsForPvEBot(CharacterGender humanGender = CharacterGender.Male)
+    {
+        Slots.Clear();
+        for (int i = 0; i < 4; i++)
+        {
+            bool isBot = i == 1;
+            Slots.Add(new PlayerSlotInfo
+            {
+                SlotIndex = i,
+                PeerId = i == 0 ? 1 : (isBot ? -100 - i : 0),
+                DisplayName = $"P{i + 1}",
+                TagColor = PlayerPalette[i],
+                Gender = i == 0
+                    ? humanGender
+                    : (humanGender == CharacterGender.Male ? CharacterGender.Female : CharacterGender.Male),
+                IsOccupied = i < 2,
+                IsBot = isBot
             });
         }
     }
@@ -94,9 +117,75 @@ public partial class GameSession : Node
                 DisplayName = $"P{i + 1}",
                 TagColor = PlayerPalette[i],
                 Gender = i == 0 ? p1Gender : p2Gender,
-                IsOccupied = i < 2
+                IsOccupied = i < 2,
+                IsBot = false
             });
         }
+    }
+
+    public void SetupSlotsForTempleQa(int participantCount, CharacterGender p1Gender = CharacterGender.Male)
+    {
+        int count = Mathf.Clamp(participantCount, 2, 4);
+        Slots.Clear();
+        for (int i = 0; i < 4; i++)
+        {
+            bool occupied = i < count;
+            bool isBot = occupied && i > 0;
+            Slots.Add(new PlayerSlotInfo
+            {
+                SlotIndex = i,
+                PeerId = i == 0 ? 1 : (isBot ? -100 - i : 0),
+                DisplayName = $"P{i + 1}",
+                TagColor = PlayerPalette[i],
+                Gender = i == 0 ? p1Gender : (i % 2 == 1 ? CharacterGender.Female : CharacterGender.Male),
+                IsOccupied = occupied,
+                IsBot = isBot
+            });
+        }
+    }
+
+    public bool TryAddBotToLobby()
+    {
+        for (int i = 1; i < Slots.Count; i++)
+        {
+            if (!Slots[i].IsOccupied)
+            {
+                Slots[i].IsOccupied = true;
+                Slots[i].IsBot = true;
+                Slots[i].PeerId = -100 - i;
+                Slots[i].Gender = i % 2 == 1 ? CharacterGender.Female : CharacterGender.Male;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public bool TryRemoveLastBotFromLobby()
+    {
+        for (int i = Slots.Count - 1; i >= 1; i--)
+        {
+            if (Slots[i].IsOccupied && Slots[i].IsBot)
+            {
+                Slots[i].IsOccupied = false;
+                Slots[i].IsBot = false;
+                Slots[i].PeerId = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public int GetOccupiedSlotCount()
+    {
+        int count = 0;
+        foreach (var s in Slots)
+        {
+            if (s.IsOccupied)
+            {
+                count++;
+            }
+        }
+        return count;
     }
 
     private void InitAudioPool()

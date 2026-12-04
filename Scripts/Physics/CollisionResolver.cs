@@ -33,6 +33,11 @@ public static class CollisionResolver
         Vector2 contactNormalFromBToA,
         TuningConfig tuning)
     {
+        if (playerA.IsGhostActive || playerB.IsGhostActive)
+        {
+            return false;
+        }
+
         BeginPhysicsTick(Engine.GetPhysicsFrames());
 
         int idA = playerA.SlotIndex;

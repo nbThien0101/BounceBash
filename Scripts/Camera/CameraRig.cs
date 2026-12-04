@@ -7,11 +7,12 @@ using Godot;
 namespace BounceBash.Camera;
 
 /// <summary>
-/// Camera controller implementing GDD Section 1.2.4 & Test T06:
-/// - Singleplayer: Continuous upward scroll at SinglePlayerCameraScrollSpeed (never stops waiting),
-///   clamped at the Temple roof so GoalZone never disappears off-screen.
-/// - PvP (2-4 players): Shared camera following the highest non-eliminated player,
-///   monotonic upward only (only moves up or holds position; never scrolls down).
+/// Camera controller implementing GDD v1.0.1 Section 1.2.4, D-05, and Test T06:
+/// - Singleplayer (Solo): Continuous upward scroll at SinglePlayerCameraScrollSpeed,
+///   clamped cleanly at Roof Cap so GoalZone, Elixir, and recovery ledges never disappear.
+/// - PvE & PvP (2-4 players/bots): Shared camera following the highest non-eliminated character,
+///   monotonic upward only (High-water Mark: only moves up or holds position; never scrolls down),
+///   and locked at Roof Cap in Sector 3 Temple.
 /// </summary>
 public partial class CameraRig : Camera2D
 {
@@ -20,6 +21,8 @@ public partial class CameraRig : Camera2D
 
     public float TopEdgeY => GlobalPosition.Y - ViewportHeight * 0.5f;
     public float BottomEdgeY => GlobalPosition.Y + ViewportHeight * 0.5f;
+    public float RoofCapCenterY => _minCenterYLimit;
+    public bool IsAtRoofCap => _highestCenterY <= _minCenterYLimit + 0.5f;
 
     private float _highestCenterY;
     private float _minCenterYLimit = -2160.0f + ViewportHeight * 0.5f;
@@ -33,17 +36,24 @@ public partial class CameraRig : Camera2D
 
     public void ResetCamera(float startBottomY, float towerTopY)
     {
-        _highestCenterY = startBottomY - ViewportHeight * 0.5f;
-        // Clamp top of camera so GoalZone in Sector 3 remains well inside the frame (GDD 1.4.2 & 1.4.4)
         _minCenterYLimit = towerTopY + ViewportHeight * 0.5f;
+        _highestCenterY = Mathf.Max(_minCenterYLimit, startBottomY - ViewportHeight * 0.5f);
         GlobalPosition = new Vector2(ViewportWidth * 0.5f, _highestCenterY);
+        QueueRedraw();
+    }
+
+    public void JumpCameraToY(float bottomY)
+    {
+        _highestCenterY = Mathf.Max(_minCenterYLimit, bottomY - ViewportHeight * 0.5f);
+        GlobalPosition = new Vector2(ViewportWidth * 0.5f, _highestCenterY);
+        QueueRedraw();
     }
 
     public void UpdateCamera(float dt, IReadOnlyList<PlayerController> players, GameMode mode)
     {
         if (mode == GameMode.SinglePlayer)
         {
-            // Continuous upward auto-scroll, plus catches up if the single player climbs faster than scroll speed
+            // GDD v1.0.1 D-05: Continuous upward auto-scroll, stopping cleanly at Roof Cap
             float nextY = _highestCenterY - Tuning.SinglePlayerCameraScrollSpeed * dt;
             foreach (var p in players)
             {
@@ -61,7 +71,7 @@ public partial class CameraRig : Camera2D
         }
         else
         {
-            // PvP (2-4 players): Find highest non-eliminated player (minimum Y in Godot 2D)
+            // PvE & PvP: Follow highest non-eliminated player or bot (smallest Y in Godot 2D)
             float leaderY = float.MaxValue;
             foreach (var p in players)
             {
@@ -74,7 +84,7 @@ public partial class CameraRig : Camera2D
             if (leaderY < float.MaxValue)
             {
                 float desiredCenterY = leaderY - 24.0f;
-                // Monotonic upward rule (GDD 1.2.4 & T06): camera only moves up (smaller Y) or stays still
+                // Monotonic upward High-water Mark (never scrolls down even when leader falls or is eliminated!)
                 if (desiredCenterY < _highestCenterY)
                 {
                     float smoothed = Mathf.Lerp(
@@ -92,19 +102,19 @@ public partial class CameraRig : Camera2D
 
     public void ApplyAuthoritativeCameraY(float centerY)
     {
-        _highestCenterY = centerY;
+        _highestCenterY = Mathf.Max(_minCenterYLimit, centerY);
         GlobalPosition = new Vector2(ViewportWidth * 0.5f, _highestCenterY);
         QueueRedraw();
     }
 
     public override void _Draw()
     {
-        // Draw subtle danger-zone indicator along the bottom edge of the camera (where falling out costs 1 life)
         float halfW = ViewportWidth * 0.5f;
         float halfH = ViewportHeight * 0.5f;
+        // Subtle danger-zone edge along bottom of viewport (crossing below deducts 1 life immediately)
         DrawRect(
-            new Rect2(-halfW, halfH - 4f, ViewportWidth, 4f),
-            new Color(0.95f, 0.22f, 0.28f, 0.65f),
+            new Rect2(-halfW, halfH - 3f, ViewportWidth, 3f),
+            new Color(0.95f, 0.22f, 0.28f, 0.72f),
             true);
     }
 }

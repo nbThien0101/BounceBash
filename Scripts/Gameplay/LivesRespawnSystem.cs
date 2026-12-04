@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using BounceBash.Camera;
 using BounceBash.Config;
+using BounceBash.Core;
 using BounceBash.Level;
 using BounceBash.Player;
 using Godot;
@@ -8,15 +10,14 @@ using Godot;
 namespace BounceBash.Gameplay;
 
 /// <summary>
-/// Implements GDD Section 1.2.2, 1.3.3, and Test T07:
-/// - Each player has 3 lives.
-/// - Crossing below the bottom edge of the camera immediately deducts 1 life (no 2-second wait).
-/// - Continuously updates each player's Main (primary) and Aux (backup) respawn platforms
-///   relative to the current camera frame and leader altitude.
-/// - If Main becomes invalid (e.g. falls below camera bottom safe margin), promotes Aux -> Main
-///   and selects a new Aux.
-/// - 1st and 2nd fall respawn at Main/Aux (resetting velocity/charge, keeping DirectionLock debuff).
-/// - 3rd fall eliminates the player ("Kiệt sức").
+/// Implements GDD v1.0.1 Section 1.2.2, 1.3.3, D-07, and Test T07/T07a:
+/// - Each player/bot has 3 HP (lives).
+/// - Crossing below the bottom edge of the camera immediately deducts 1 HP (no wait).
+/// - Respawn Delay = 0s for all modes (D-07): if HP > 0 and a valid platform exists, respawn immediately with Ghost Mode (1.0s).
+/// - Maintains 3 distinct dynamic anchors: Main -> Aux1 -> Aux2 -> Candidate Pool -> PendingRespawn.
+/// - Prefers lower valid safe platforms inside camera (anti-elevator rule); never above active Leader in PvE/PvP;
+///   never picks collapsing platforms.
+/// - 3rd fall (HP = 0) eliminates the character into Spectator.
 /// </summary>
 public static class LivesRespawnSystem
 {
@@ -25,13 +26,14 @@ public static class LivesRespawnSystem
         IReadOnlyList<PlatformCandidate> platforms,
         CameraRig camera,
         TuningConfig tuning,
-        bool isPvP)
+        bool isCompetitive,
+        Action<string, Color>? onFeedback = null)
     {
-        float camTop = camera.TopEdgeY + 28.0f;
+        float camTop = camera.TopEdgeY + 44.0f; // Clear of 42px Top HUD
         float camBottomSafe = camera.BottomEdgeY - tuning.RespawnSafeMarginBottom;
         float camBottomOut = camera.BottomEdgeY + 12.0f;
 
-        // Find leader Y (highest active player = minimum Y)
+        // Leader Y = highest active character (smallest Y)
         float leaderY = float.MaxValue;
         foreach (var p in players)
         {
@@ -48,28 +50,44 @@ public static class LivesRespawnSystem
                 continue;
             }
 
-            // 1. Validate existing Main and Aux platforms against current camera window & leader
-            bool mainStillValid = player.HasValidMainRespawn &&
-                                  IsPointValidForRespawn(player.MainRespawnPoint, camTop, camBottomSafe, leaderY, isPvP);
-            bool auxStillValid = player.HasValidAuxRespawn &&
-                                 IsPointValidForRespawn(player.AuxRespawnPoint, camTop, camBottomSafe, leaderY, isPvP);
+            // 1. Validate existing Main / Aux1 / Aux2 and promote if needed (GDD v1.0.1 1.3.3)
+            bool mainValid = player.HasValidMainRespawn &&
+                             IsPointValidForRespawn(player.MainRespawnPoint, camTop, camBottomSafe, leaderY, isCompetitive);
+            bool aux1Valid = player.HasValidAux1Respawn &&
+                             IsPointValidForRespawn(player.Aux1RespawnPoint, camTop, camBottomSafe, leaderY, isCompetitive);
+            bool aux2Valid = player.HasValidAux2Respawn &&
+                             IsPointValidForRespawn(player.Aux2RespawnPoint, camTop, camBottomSafe, leaderY, isCompetitive);
 
-            if (!mainStillValid && auxStillValid)
+            if (!mainValid)
             {
-                // Promote Aux -> Main when Main falls out of safe margin (GDD 1.3.3)
-                player.MainRespawnPoint = player.AuxRespawnPoint;
-                player.HasValidMainRespawn = true;
-                player.HasValidAuxRespawn = false;
-                mainStillValid = true;
+                if (aux1Valid)
+                {
+                    player.MainRespawnPoint = player.Aux1RespawnPoint;
+                    player.HasValidMainRespawn = true;
+                    player.HasValidAux1Respawn = aux2Valid;
+                    player.Aux1RespawnPoint = player.Aux2RespawnPoint;
+                    player.HasValidAux2Respawn = false;
+                }
+                else if (aux2Valid)
+                {
+                    player.MainRespawnPoint = player.Aux2RespawnPoint;
+                    player.HasValidMainRespawn = true;
+                    player.HasValidAux1Respawn = false;
+                    player.HasValidAux2Respawn = false;
+                }
+                else
+                {
+                    player.HasValidMainRespawn = false;
+                }
             }
 
-            // 2. Refresh Main / Aux from valid platform candidates inside camera
-            RefreshPlayerMainAux(player, platforms, camTop, camBottomSafe, leaderY, isPvP);
+            // 2. Continuously refresh Main / Aux1 / Aux2 from valid stable platforms inside camera (preferring lower platforms)
+            RefreshPlayerMainAux(player, platforms, camTop, camBottomSafe, leaderY, isCompetitive);
 
-            // 3. Check if player collider crossed below the bottom edge of camera (GDD 1.2.2 & T07)
+            // 3. Check fall below camera bottom edge
             if (player.GlobalPosition.Y > camBottomOut)
             {
-                HandlePlayerFallOutOfView(player, platforms, camera, leaderY, isPvP);
+                HandlePlayerFallOutOfView(player, platforms, camera, leaderY, isCompetitive, onFeedback);
             }
         }
     }
@@ -79,15 +97,15 @@ public static class LivesRespawnSystem
         float camTop,
         float camBottomSafe,
         float leaderY,
-        bool isPvP)
+        bool isCompetitive)
     {
         if (point.Y < camTop || point.Y > camBottomSafe)
         {
             return false;
         }
 
-        // GDD 1.3.3: In PvP, respawn platform cannot be higher (smaller Y) than the active leader
-        if (isPvP && leaderY < float.MaxValue && point.Y < leaderY - 8.0f)
+        // GDD 1.3.3: In PvE/PvP, respawn platform cannot be higher (smaller Y) than active Leader
+        if (isCompetitive && leaderY < float.MaxValue && point.Y < leaderY - 4.0f)
         {
             return false;
         }
@@ -101,12 +119,9 @@ public static class LivesRespawnSystem
         float camTop,
         float camBottomSafe,
         float leaderY,
-        bool isPvP)
+        bool isCompetitive)
     {
-        PlatformCandidate? bestMain = null;
-        PlatformCandidate? bestAux = null;
-        float bestMainScore = float.MaxValue;
-        float bestAuxScore = float.MaxValue;
+        var validCandidates = new List<PlatformCandidate>();
 
         foreach (var cand in platforms)
         {
@@ -114,40 +129,53 @@ public static class LivesRespawnSystem
             {
                 continue;
             }
-
-            Vector2 spawnPt = cand.TopCenterGlobal;
-            if (!IsPointValidForRespawn(spawnPt, camTop, camBottomSafe, leaderY, isPvP))
+            if (!IsPointValidForRespawn(cand.TopCenterGlobal, camTop, camBottomSafe, leaderY, isCompetitive))
             {
                 continue;
             }
-
-            // Prefer platforms near or slightly below the player's current/recent progress inside the camera
-            float distY = Mathf.Abs(spawnPt.Y - Mathf.Clamp(player.GlobalPosition.Y, camTop, camBottomSafe));
-            if (distY < bestMainScore)
-            {
-                bestAux = bestMain;
-                bestAuxScore = bestMainScore;
-                bestMain = cand;
-                bestMainScore = distY;
-            }
-            else if (distY < bestAuxScore && (!bestMain.HasValue || bestMain.Value.TopCenterGlobal != spawnPt))
-            {
-                bestAux = cand;
-                bestAuxScore = distY;
-            }
+            validCandidates.Add(cand);
         }
 
-        if (bestMain.HasValue)
+        // GDD v1.0.1 1.3.3: Prefer lowest valid safe platforms (largest Y closest to camBottomSafe) to prevent elevator exploit
+        validCandidates.Sort((a, b) => b.TopCenterGlobal.Y.CompareTo(a.TopCenterGlobal.Y));
+
+        float offsetX = (player.SlotIndex - 1.5f) * 8f;
+
+        if (validCandidates.Count >= 1)
         {
-            player.MainRespawnPoint = bestMain.Value.TopCenterGlobal + new Vector2((player.SlotIndex - 1.5f) * 8f, 0f);
+            player.MainRespawnPoint = ClampOffsetToPlatform(validCandidates[0], offsetX);
             player.HasValidMainRespawn = true;
         }
-
-        if (bestAux.HasValue)
+        else
         {
-            player.AuxRespawnPoint = bestAux.Value.TopCenterGlobal + new Vector2((player.SlotIndex - 1.5f) * 8f, 0f);
-            player.HasValidAuxRespawn = true;
+            player.HasValidMainRespawn = false;
         }
+
+        if (validCandidates.Count >= 2)
+        {
+            player.Aux1RespawnPoint = ClampOffsetToPlatform(validCandidates[1], offsetX);
+            player.HasValidAux1Respawn = true;
+        }
+        else
+        {
+            player.HasValidAux1Respawn = false;
+        }
+
+        if (validCandidates.Count >= 3)
+        {
+            player.Aux2RespawnPoint = ClampOffsetToPlatform(validCandidates[2], offsetX);
+            player.HasValidAux2Respawn = true;
+        }
+        else
+        {
+            player.HasValidAux2Respawn = false;
+        }
+    }
+
+    private static Vector2 ClampOffsetToPlatform(PlatformCandidate cand, float offsetX)
+    {
+        float maxOff = Mathf.Max(0f, cand.Width * 0.5f - PlayerController.ColliderWidth);
+        return cand.TopCenterGlobal + new Vector2(Mathf.Clamp(offsetX, -maxOff, maxOff), 0f);
     }
 
     private static void HandlePlayerFallOutOfView(
@@ -155,69 +183,73 @@ public static class LivesRespawnSystem
         IReadOnlyList<PlatformCandidate> platforms,
         CameraRig camera,
         float leaderY,
-        bool isPvP)
+        bool isCompetitive,
+        Action<string, Color>? onFeedback)
     {
         player.RemainingLives = Mathf.Max(0, player.RemainingLives - 1);
-        Core.GameSession.Instance.PlaySfx("sfx_fall", 1.0f, 0.85f);
+        GameSession.Instance.PlaySfx("sfx_fall", 1.0f, 0.85f);
+        string tag = player.IsBot ? $"{player.PlayerTag} (BOT)" : player.PlayerTag;
 
-        // 3rd fall -> Eliminated due to exhaustion ("Kiệt sức", GDD 1.2.2 & 1.5.5)
         if (player.RemainingLives <= 0)
         {
             player.IsEliminated = true;
+            onFeedback?.Invoke($"{tag} kiệt sức! (0/3 lượt — Bị loại)", new Color("e63946"));
             return;
         }
 
-        // 1st or 2nd fall -> Respawn at Main, or Aux, or safe fallback platform inside camera
         Vector2 targetPoint;
         if (player.HasValidMainRespawn)
         {
             targetPoint = player.MainRespawnPoint;
         }
-        else if (player.HasValidAuxRespawn)
+        else if (player.HasValidAux1Respawn)
         {
-            targetPoint = player.AuxRespawnPoint;
+            targetPoint = player.Aux1RespawnPoint;
+        }
+        else if (player.HasValidAux2Respawn)
+        {
+            targetPoint = player.Aux2RespawnPoint;
         }
         else
         {
-            targetPoint = FindEmergencyPlatformInCamera(platforms, camera, leaderY, isPvP, player.SlotIndex);
+            targetPoint = FindEmergencyPlatformInCamera(platforms, camera, leaderY, isCompetitive, player.SlotIndex);
         }
 
         player.RespawnAt(targetPoint);
+        onFeedback?.Invoke($"{tag} rơi mất lượt! Còn {player.RemainingLives}/3 [Ghost 1s]", new Color("ffd166"));
     }
 
     private static Vector2 FindEmergencyPlatformInCamera(
         IReadOnlyList<PlatformCandidate> platforms,
         CameraRig camera,
         float leaderY,
-        bool isPvP,
+        bool isCompetitive,
         int slotIndex)
     {
-        float midY = camera.GlobalPosition.Y;
-        PlatformCandidate? closest = null;
-        float bestDist = float.MaxValue;
+        PlatformCandidate? lowestSafe = null;
+        float bestY = float.MinValue;
 
         foreach (var cand in platforms)
         {
             if (cand.TopCenterGlobal.Y <= camera.BottomEdgeY - 24.0f &&
-                cand.TopCenterGlobal.Y >= camera.TopEdgeY + 20.0f)
+                cand.TopCenterGlobal.Y >= camera.TopEdgeY + 44.0f)
             {
-                if (isPvP && leaderY < float.MaxValue && cand.TopCenterGlobal.Y < leaderY - 16.0f)
+                if (isCompetitive && leaderY < float.MaxValue && cand.TopCenterGlobal.Y < leaderY - 12.0f)
                 {
                     continue;
                 }
 
-                float d = Mathf.Abs(cand.TopCenterGlobal.Y - midY);
-                if (d < bestDist)
+                if (cand.TopCenterGlobal.Y > bestY)
                 {
-                    bestDist = d;
-                    closest = cand;
+                    bestY = cand.TopCenterGlobal.Y;
+                    lowestSafe = cand;
                 }
             }
         }
 
-        if (closest.HasValue)
+        if (lowestSafe.HasValue)
         {
-            return closest.Value.TopCenterGlobal + new Vector2((slotIndex - 1.5f) * 8f, 0f);
+            return ClampOffsetToPlatform(lowestSafe.Value, (slotIndex - 1.5f) * 8f);
         }
 
         return new Vector2(320f, camera.GlobalPosition.Y);
