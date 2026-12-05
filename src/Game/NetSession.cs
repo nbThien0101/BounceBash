@@ -20,7 +20,14 @@ public partial class NetSession : Node
     public const int MaxPlayers = 4;
 
     private ENetMultiplayerPeer? _peer;
-    private readonly Dictionary<long, byte> _inputs = new();
+    // Host side: per-peer FIFO of packed InputFrames (one sent per client tick). Keeping a queue instead
+    // of "latest byte wins" means bursts of packets no longer swallow short jump taps / release captures.
+    private readonly Dictionary<long, Queue<byte>> _inputs = new();
+    private readonly Dictionary<long, byte> _lastInput = new();
+    private const int MaxInputQueue = 8;
+    private const int InputQueueTarget = 2;
+    private const byte HeldKeysMask = 0b0000_0111;  // Left | Right | Jump
+    private const byte OneShotMask = 0b0111_1000;   // same-tick dir order + jump release capture
     private readonly HashSet<long> _leftSinceMatchStart = new();
     private bool _inMatch;
     private bool _matchSessionActive;
@@ -102,7 +109,7 @@ public partial class NetSession : Node
         _leftSinceMatchStart.Clear();
         Slots.Clear();
         Genders.Clear();
-        _inputs.Clear();
+        _inputs.Clear(); _lastInput.Clear();
     }
 
     public void AddBot()
@@ -173,7 +180,7 @@ public partial class NetSession : Node
         _inMatch = false;
         _matchSessionActive = false;
         _leftSinceMatchStart.Clear();
-        _inputs.Clear();
+        _inputs.Clear(); _lastInput.Clear();
         BroadcastLobby();
         if (Multiplayer.GetPeers().Length > 0)
             Rpc(MethodName.ReceiveReturnToLobby);
@@ -192,7 +199,31 @@ public partial class NetSession : Node
         if (IsOnline && !IsHost) RpcId(1, MethodName.ReceiveInput, keys);
     }
 
-    public byte InputOf(long peerId) => _inputs.TryGetValue(peerId, out byte b) ? b : (byte)0;
+    /// <summary>
+    /// Host: consume this tick's input for a peer. Call exactly once per simulation tick per peer.
+    /// Pops one queued frame; if a backlog builds up it merges extra frames (never across a Jump
+    /// press/release edge) so input latency stays low. With no fresh packet the held keys repeat but
+    /// one-shot bits are cleared so they are not applied twice.
+    /// </summary>
+    public byte InputOf(long peerId)
+    {
+        if (_inputs.TryGetValue(peerId, out var q) && q.Count > 0)
+        {
+            byte b = q.Dequeue();
+            while (q.Count > InputQueueTarget && ((q.Peek() ^ b) & 0b100) == 0)
+            {
+                byte next = q.Dequeue();
+                if ((next & OneShotMask) == 0) next |= (byte)(b & OneShotMask);
+                b = next;
+            }
+            _lastInput[peerId] = b;
+            return b;
+        }
+
+        byte held = _lastInput.TryGetValue(peerId, out byte last) ? (byte)(last & HeldKeysMask) : (byte)0;
+        _lastInput[peerId] = held;
+        return held;
+    }
 
     public void SendSnapshot(byte[] data)
     {
@@ -239,6 +270,7 @@ public partial class NetSession : Node
     {
         if (!IsHost) return;
         _inputs.Remove(id);
+        _lastInput.Remove(id);
         int idx = Slots.IndexOf(id);
         if (idx >= 0)
         {
@@ -319,7 +351,7 @@ public partial class NetSession : Node
         _inMatch = true;
         _matchSessionActive = true;
         _leftSinceMatchStart.Clear();
-        _inputs.Clear();
+        _inputs.Clear(); _lastInput.Clear();
         var gArr = genders.Select(b => (CharacterGender)b).ToArray();
         var resolvedDiff = botDifficulty <= (byte)BotDifficulty.Hard ? (BotDifficulty)botDifficulty : BotDifficulty.Medium;
         if (!IsHost)
@@ -338,7 +370,7 @@ public partial class NetSession : Node
         _inMatch = false;
         _matchSessionActive = false;
         _leftSinceMatchStart.Clear();
-        _inputs.Clear();
+        _inputs.Clear(); _lastInput.Clear();
         ReturnedToLobby?.Invoke();
     }
 
@@ -347,7 +379,10 @@ public partial class NetSession : Node
     {
         if (!IsHost) return;
         long sender = Multiplayer.GetRemoteSenderId();
-        if (Slots.Contains(sender)) _inputs[sender] = keys;
+        if (!Slots.Contains(sender)) return;
+        if (!_inputs.TryGetValue(sender, out var q)) _inputs[sender] = q = new Queue<byte>();
+        q.Enqueue(keys);
+        while (q.Count > MaxInputQueue) q.Dequeue();
     }
 
     [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered, TransferChannel = 2)]

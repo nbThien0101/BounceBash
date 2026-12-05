@@ -71,6 +71,16 @@ public partial class MatchRunner : Node2D
     private const float VictoryPopupDelay = 2.40f;
 
     private MatchSnapshot? _latest;
+
+    // Client-side snapshot interpolation: render slightly in the past and blend between the two
+    // snapshots that bracket the render time, so uneven packet arrival (Wi-Fi jitter, bursts when the
+    // host drops a frame) does not show up as remote players stuttering/teleporting.
+    private readonly List<MatchSnapshot> _snapBuffer = new();
+    private double _renderTick = -1;
+    private const double InterpDelayTicks = 3.0;   // ~50 ms at 60 Hz
+    private const int MaxSnapBuffer = 32;
+    private const float TeleportThresholdPx = 48f; // respawn / warp: snap instead of sliding
+
     private MatchSnapshot? _victorySnap;
     private bool _resultShown;
     private bool _hostMatchEndedSent;
@@ -232,7 +242,7 @@ public partial class MatchRunner : Node2D
             else if (_latest is not null)
             {
                 if (_latest.Outcome == OutcomeKind.None) PumpLocalChargeAudio(_latest, dt);
-                Render(_latest, dt);
+                Render(SampleInterpolated(dt), dt);
             }
             return;
         }
@@ -309,8 +319,108 @@ public partial class MatchRunner : Node2D
 
     private void OnSnapshot(byte[] data)
     {
-        try { _latest = MatchSnapshot.Deserialize(data); }
-        catch (Exception e) when (e is System.IO.EndOfStreamException or System.IO.InvalidDataException) { }
+        MatchSnapshot snap;
+        try { snap = MatchSnapshot.Deserialize(data); }
+        catch (Exception e) when (e is System.IO.EndOfStreamException or System.IO.InvalidDataException) { return; }
+
+        if (_latest is not null && snap.Tick <= _latest.Tick)
+        {
+            // Older/duplicate packet. A much smaller tick means the host restarted the match: reset.
+            if (snap.Tick + 120 >= _latest.Tick) return;
+            _snapBuffer.Clear();
+            _renderTick = -1;
+        }
+
+        _latest = snap;
+        _snapBuffer.Add(snap);
+        if (_snapBuffer.Count > MaxSnapBuffer) _snapBuffer.RemoveAt(0);
+    }
+
+    /// <summary>
+    /// Returns the snapshot to draw this frame on a client: a blend of the two buffered snapshots around
+    /// <c>newestTick - InterpDelayTicks</c>. Falls back to the newest snapshot when the buffer is too thin
+    /// or the match has ended (victory/result flow must see the exact authoritative state).
+    /// </summary>
+    private MatchSnapshot SampleInterpolated(float dt)
+    {
+        var newest = _latest!;
+        double target = newest.Tick - InterpDelayTicks;
+        if (newest.Outcome != OutcomeKind.None || _snapBuffer.Count < 2)
+        {
+            _renderTick = target;
+            return newest;
+        }
+
+        if (_renderTick < 0 || Math.Abs(target - _renderTick) > 15)
+        {
+            _renderTick = target; // first frame or big hitch: resync hard
+        }
+        else
+        {
+            // Advance at real time, nudged toward the target so the buffer neither drains nor grows.
+            double err = target - _renderTick;
+            double rate = 1.0 + Math.Clamp(err * 0.1, -0.25, 0.25);
+            _renderTick += dt * Engine.PhysicsTicksPerSecond * rate;
+        }
+
+        // Drop snapshots that are fully behind the render time (keep one before it for blending).
+        while (_snapBuffer.Count > 2 && _snapBuffer[1].Tick <= _renderTick) _snapBuffer.RemoveAt(0);
+
+        var a = _snapBuffer[0];
+        if (_renderTick <= a.Tick) return a;
+        for (int i = 0; i < _snapBuffer.Count - 1; i++)
+        {
+            var b = _snapBuffer[i + 1];
+            if (b.Tick < _renderTick) continue;
+            a = _snapBuffer[i];
+            float t = (float)((_renderTick - a.Tick) / Math.Max(1, b.Tick - a.Tick));
+            return Blend(a, b, t);
+        }
+        return _snapBuffer[^1]; // render time ran past newest data: hold last state, never extrapolate
+    }
+
+    private static MatchSnapshot Blend(MatchSnapshot a, MatchSnapshot b, float t)
+    {
+        var baseSnap = t < 0.5f ? a : b; // discrete state (status, flags, traps, HUD) from nearest snapshot
+
+        var players = new PlayerSnapshot[b.Players.Length];
+        for (int i = 0; i < players.Length; i++)
+        {
+            var pb = b.Players[i];
+            var discrete = i < baseSnap.Players.Length ? baseSnap.Players[i] : pb;
+            if (i >= a.Players.Length) { players[i] = pb; continue; }
+            var pa = a.Players[i];
+            bool teleported = pa.Status != pb.Status
+                || Math.Abs(pb.X - pa.X) > TeleportThresholdPx
+                || Math.Abs(pb.Y - pa.Y) > TeleportThresholdPx;
+            players[i] = teleported
+                ? pb
+                : discrete with
+                {
+                    X = pa.X + (pb.X - pa.X) * t,
+                    Y = pa.Y + (pb.Y - pa.Y) * t,
+                    ChargeQ = pa.ChargeQ + (pb.ChargeQ - pa.ChargeQ) * t,
+                };
+        }
+
+        var items = new ItemSnapshot[baseSnap.Items.Length];
+        for (int i = 0; i < items.Length; i++)
+        {
+            var it = baseSnap.Items[i];
+            ItemSnapshot? ia = null, ib = null;
+            foreach (var x in a.Items) if (x.Id == it.Id) { ia = x; break; }
+            foreach (var x in b.Items) if (x.Id == it.Id) { ib = x; break; }
+            items[i] = ia is { } ra && ib is { } rb
+                ? it with { X = ra.X + (rb.X - ra.X) * t, Y = ra.Y + (rb.Y - ra.Y) * t }
+                : it;
+        }
+
+        return baseSnap with
+        {
+            CameraTop = a.CameraTop + (b.CameraTop - a.CameraTop) * t,
+            Players = players,
+            Items = items,
+        };
     }
 
     private void OnEventsReceived(int tick, CoreEvent[] events)
