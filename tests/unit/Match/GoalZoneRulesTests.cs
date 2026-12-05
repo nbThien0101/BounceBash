@@ -38,13 +38,25 @@ public class GoalZoneRulesTests
     }
 
     [Fact]
-    public void LeavingZone_ResetsTimer()
+    public void LeavingZone_PreservesTimer_AndResumesOnReentry()
     {
         var gz = new GoalZoneRules(2, 10f);
-        Run(gz, new[] { true, false }, 300);
+        var events = new System.Collections.Generic.List<CoreEvent>();
+        for (int i = 0; i < 300; i++) gz.Tick(new[] { true, false }, Dt, events.Add);
+        Assert.Equal(5f, gz.TimerOf(0), 2);
+        Assert.Equal(0, gz.HolderIndex);
 
-        Run(gz, new[] { false, false }, 1);
+        for (int i = 0; i < 120; i++) gz.Tick(new[] { false, false }, Dt, events.Add);
+        Assert.Equal(5f, gz.TimerOf(0), 2);
+        Assert.Equal(-1, gz.HolderIndex);
+        Assert.DoesNotContain(events, e => e.Kind == CoreEventKind.GoalReset);
 
-        Assert.Equal(0f, gz.TimerOf(0));
+        for (int i = 0; i < 120; i++) gz.Tick(new[] { false, true }, Dt, events.Add);
+        Assert.Equal(2f, gz.TimerOf(1), 2);
+        Assert.Equal(5f, gz.TimerOf(0), 2);
+        Assert.Equal(1, gz.HolderIndex);
+
+        Assert.Equal(-1, Run(gz, new[] { true, false }, 299));
+        Assert.Equal(0, Run(gz, new[] { true, false }, 1));
     }
 }

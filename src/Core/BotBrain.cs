@@ -4,6 +4,14 @@ using System.Numerics;
 
 namespace BounceBash.Core;
 
+/// <summary>Selectable difficulty preset for AI bots.</summary>
+public enum BotDifficulty : byte
+{
+    Easy = 0,
+    Medium = 1,
+    Hard = 2,
+}
+
 /// <summary>
 /// PvE / Bot Fill AI controller. Produces the exact same <see cref="InputFrame"/>
 /// a human would; obeys all collider, gravity, charge Min–Max–Min, Direction Lock,
@@ -20,6 +28,7 @@ public sealed class BotBrain
     private readonly Match _match;
     private readonly int _index;
     private readonly Random _rng;
+    private readonly BotDifficulty _difficulty;
     private readonly Dictionary<(int, int), float> _blocked = new();
     private readonly HashSet<(int, int)> _blockedSet = new();
 
@@ -42,14 +51,41 @@ public sealed class BotBrain
     private float _contestThreshold;
 
     /// <summary>Create a brain for player <paramref name="index"/> of <paramref name="match"/>.</summary>
-    public BotBrain(NavGraph graph, Match match, int index, Random rng)
+    public BotBrain(NavGraph graph, Match match, int index, Random rng, BotDifficulty difficulty = BotDifficulty.Medium)
     {
         _graph = graph;
         _match = match;
         _index = index;
         _rng = rng;
-        _contestThreshold = 0.8f + (float)_rng.NextDouble() * 0.9f;
+        _difficulty = difficulty;
+        _contestThreshold = NextContestThreshold();
     }
+
+    /// <summary>Configured AI difficulty preset.</summary>
+    public BotDifficulty Difficulty => _difficulty;
+
+    /// <summary>Reaction delay between landings and re-plans after scaling by <see cref="Difficulty"/>.</summary>
+    public float EffectiveReactionTime => _difficulty switch
+    {
+        BotDifficulty.Easy => MathF.Max(0.42f, _match.Tuning.BotReactionTime * 1.9f),
+        BotDifficulty.Hard => MathF.Min(0.08f, _match.Tuning.BotReactionTime * 0.32f),
+        _ => _match.Tuning.BotReactionTime,
+    };
+
+    /// <summary>Random release-tick jitter applied at launch after scaling by <see cref="Difficulty"/>.</summary>
+    public int EffectiveChargeJitterTicks => _difficulty switch
+    {
+        BotDifficulty.Easy => _match.Tuning.BotChargeJitterTicks > 0 ? _match.Tuning.BotChargeJitterTicks + 2 : 0,
+        BotDifficulty.Hard => 0,
+        _ => _match.Tuning.BotChargeJitterTicks,
+    };
+
+    private float NextContestThreshold() => _difficulty switch
+    {
+        BotDifficulty.Easy => 1.5f + (float)_rng.NextDouble() * 1.0f,
+        BotDifficulty.Hard => 0.35f + (float)_rng.NextDouble() * 0.5f,
+        _ => 0.8f + (float)_rng.NextDouble() * 0.9f,
+    };
 
     /// <summary>Current FSM state name (for HUD/debug logs).</summary>
     public string StateName => _state.ToString();
@@ -67,7 +103,7 @@ public sealed class BotBrain
         if (p.Status != PlayerStatus.Active || _match.IsOver)
         {
             _state = State.Wait;
-            _waitLeft = _match.Tuning.BotReactionTime;
+            _waitLeft = EffectiveReactionTime;
             _contestTime = 0f;
             _itemWalkTime = 0f;
             _itemStuckTime = 0f;
@@ -98,7 +134,7 @@ public sealed class BotBrain
                     return InputFrame.None;
                 }
                 _state = State.Wait;
-                _waitLeft = _match.Tuning.BotReactionTime;
+                _waitLeft = EffectiveReactionTime;
                 if (GuardPlatformEdge(body, out var landSave)) return landSave;
                 return InputFrame.None;
 
@@ -247,7 +283,7 @@ public sealed class BotBrain
                 {
                     int dir = other.Body.Position.X >= body.Position.X ? 1 : -1;
                     _contestTime = 0f;
-                    _contestThreshold = 0.8f + (float)_rng.NextDouble() * 0.9f;
+                    _contestThreshold = NextContestThreshold();
                     if (body.LockedDirection != dir && !body.Jump.RequireRepress && !body.Jump.IsInLandingRecovery)
                     {
                         int ticks = _rng.Next(3, 8);
@@ -375,8 +411,8 @@ public sealed class BotBrain
         }
         _options.Sort((a, b) => Score(b).CompareTo(Score(a)));
 
-        _option = 0;
-        _launchPlan = _options[0];
+        _option = (_difficulty == BotDifficulty.Easy && _options.Count > 1 && _match.Tuning.BotChargeJitterTicks > 0 && _rng.NextDouble() < 0.35) ? 1 : 0;
+        _launchPlan = _options[_option];
         _walkTime = 0f;
         _stuckWalkTime = 0f;
         _lastWalkX = posX;
@@ -476,7 +512,7 @@ public sealed class BotBrain
             int n = VerifyFromHere(body, out int margin);
             if (n > 0 && (MathF.Abs(dx) <= advanceBand || (MathF.Abs(dx) <= 18f && margin >= Math.Min(3, _launchPlan.Margin))))
             {
-                int jitter = _match.Tuning.BotChargeJitterTicks;
+                int jitter = EffectiveChargeJitterTicks;
                 _chargeLeft = Math.Clamp(n + _rng.Next(-jitter, jitter + 1), 1, _graph.MaxChargeTicks) - 1;
                 _state = State.Charge;
                 return Dir(_launchPlan.Launch.Dir) with { Jump = true };

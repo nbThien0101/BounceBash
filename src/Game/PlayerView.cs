@@ -26,13 +26,20 @@ public partial class PlayerView : Node2D
     private Color _color;
     private string _tag = "";
     private bool _showTrajectory;
+    private bool _attractMode;
+    private bool _holdingVictoryElixir;
+    private float _victoryAnimClock;
     private float _walkAnimTimer;
     private CharacterGender _loadedGender = (CharacterGender)255;
+
+    public bool IsAttractMode => _attractMode;
+    public bool IsHoldingVictoryElixir => _holdingVictoryElixir;
 
     private Sprite2D _sprite = null!;
     private Texture2D? _texIdleSouth, _texIdleEast, _texIdleWest;
     private Texture2D? _texMoveEast, _texMoveWest;
     private Texture2D? _texChargeSouth, _texChargeEast, _texChargeWest;
+    private Texture2D? _texElixir;
 
     public bool HasAccentShader => _sprite?.Material is ShaderMaterial m && m.Shader is not null;
     public int LoadedTextureCount =>
@@ -66,14 +73,40 @@ public partial class PlayerView : Node2D
             }
         }
         AddChild(_sprite);
+        _texElixir = LoadSprite("res://assets/sprites/props/elixir.png");
         EnsureTexturesLoaded(gender);
     }
 
     public void SetShowTrajectory(bool show) => _showTrajectory = show;
 
+    public void SetVictoryCelebration(bool holdingElixir, float animClock)
+    {
+        _holdingVictoryElixir = holdingElixir;
+        _victoryAnimClock = animClock;
+        Visible = true;
+        float hop = holdingElixir ? Mathf.Abs(Mathf.Sin(animClock * 5.5f)) * 5f : 0f;
+        if (_sprite is not null)
+        {
+            _sprite.Position = new Vector2(0f, -15f - hop);
+            if (holdingElixir && _texIdleSouth is not null)
+                _sprite.Texture = _texIdleSouth;
+            _sprite.Modulate = Colors.White;
+        }
+        QueueRedraw();
+    }
+
+    /// <summary>Hide all in-world HUD chrome (name badge, charge bar, jump-direction arrows, trajectory arc) for menu attract mode.</summary>
+    public void SetAttractMode(bool enabled)
+    {
+        _attractMode = enabled;
+        if (enabled) _showTrajectory = false;
+        QueueRedraw();
+    }
+
     /// <summary>Apply authoritative snapshot and advance sprite animation.</summary>
     public void Apply(in PlayerSnapshot s, float dt)
     {
+        if (_holdingVictoryElixir) return;
         _s = s;
         Position = new Vector2(s.X, s.Y);
         Visible = s.Status == PlayerStatus.Active;
@@ -88,7 +121,10 @@ public partial class PlayerView : Node2D
         UpdatePose();
 
         if (_sprite is not null)
+        {
+            _sprite.Position = new Vector2(0f, -15f);
             _sprite.Modulate = new Color(1f, 1f, 1f, s.Ghost ? 0.45f : 1f);
+        }
 
         QueueRedraw();
     }
@@ -137,7 +173,35 @@ public partial class PlayerView : Node2D
 
     public override void _Draw()
     {
-        if (_s.Status != PlayerStatus.Active) return;
+        if (_holdingVictoryElixir)
+        {
+            float hop = Mathf.Abs(Mathf.Sin(_victoryAnimClock * 5.5f)) * 5f;
+            float vBadgeW = _tag.Contains("BOT") ? 36f : 22f;
+            var vBadgePos = new Vector2(-vBadgeW * 0.5f, -62f - hop);
+            DrawRect(new Rect2(vBadgePos, new Vector2(vBadgeW, 11f)), new Color(0.04f, 0.06f, 0.11f, 0.90f), true);
+            DrawRect(new Rect2(vBadgePos, new Vector2(vBadgeW, 11f)), _color, false, 1.2f);
+            if (ThemeDB.FallbackFont is not null)
+                DrawString(ThemeDB.FallbackFont, new Vector2(vBadgePos.X, vBadgePos.Y + 9f), _tag, HorizontalAlignment.Center, vBadgeW, 8, _color.Lightened(0.25f));
+
+            var elixirPos = new Vector2(0f, -36f - hop);
+            float pulse = 0.5f + 0.5f * Mathf.Sin(_victoryAnimClock * 8f);
+            DrawCircle(elixirPos, 15f + 2f * pulse, new Color("ffd166") with { A = 0.22f });
+            DrawCircle(elixirPos, 11f, new Color(0.35f, 0.96f, 0.72f, 0.36f));
+            for (int i = 0; i < 4; i++)
+            {
+                float a = _victoryAnimClock * 3.2f + i * Mathf.Pi * 0.5f;
+                var sp = elixirPos + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 13f;
+                DrawRect(new Rect2(sp - new Vector2(1f, 1f), new Vector2(2f, 2f)), new Color("ffd166"), true);
+            }
+
+            if (_texElixir is not null)
+                DrawTextureRect(_texElixir, new Rect2(elixirPos - new Vector2(11f, 11f), new Vector2(22f, 22f)), false);
+            else
+                DrawRect(new Rect2(elixirPos - new Vector2(5f, 7f), new Vector2(10f, 14f)), new Color(0.3f, 0.95f, 0.55f), true);
+            return;
+        }
+
+        if (_s.Status != PlayerStatus.Active || _attractMode) return;
 
         // 1. Tag badge above head (never covers feet)
         float badgeW = _tag.Contains("BOT") ? 36f : 22f;

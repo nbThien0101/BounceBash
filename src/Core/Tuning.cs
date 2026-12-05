@@ -84,7 +84,7 @@ public sealed record Tuning
     public float NullifierDuration { get; init; }
     /// <summary>Kinetic Nullifier spawn cooldown (s). GDD: TBD tuning.</summary>
     public float NullifierCooldown { get; init; }
-    /// <summary>Direction Lock duration (s). GDD v1.0.1: 10 s preset.</summary>
+    /// <summary>Direction Lock duration (s). Current tuning: 5 s.</summary>
     public float DirectionLockDuration { get; init; }
     /// <summary>Direction Lock spawn cooldown (s). GDD: TBD tuning.</summary>
     public float DirectionLockCooldown { get; init; }
@@ -143,7 +143,7 @@ public sealed record Tuning
         StalemateProgressThreshold = 12f,
         NullifierDuration = 8f,
         NullifierCooldown = 6f,
-        DirectionLockDuration = 10f,
+        DirectionLockDuration = 5f,
         DirectionLockCooldown = 10f,
         RecoveryCooldown = 12f,
         CollapseTriggerDelay = 1.5f,

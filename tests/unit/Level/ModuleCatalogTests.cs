@@ -268,4 +268,134 @@ public class ModuleCatalogTests
             }
         }
     }
+
+    [Fact]
+    public void AllModules_HaveNoNarrowWallChimneyGaps_AndTempleCompliesWithMapDesignLanguage()
+    {
+        var t = Tuning.GddPreset();
+        foreach (string moduleId in new[] { "Forest0", "Forest1", "Mountain0", "Mountain1", "Temple0" })
+        {
+            var lvl = ModuleCatalog.BuildSingleModule(moduleId);
+
+            // No interior bounce wall W leaving a narrow chimney gap (0 < gap <= 24 px) against outer walls (x=2 or x=38)
+            foreach (var p in lvl.Platforms)
+            {
+                if (!p.Kind.Equals("W", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(p.Tag)) continue;
+                float gapLeftPx = (p.X - 2f) * lvl.TileSize;
+                float gapRightPx = (38f - (p.X + p.W)) * lvl.TileSize;
+                Assert.False(gapLeftPx > 0.01f && gapLeftPx <= 24f, $"{moduleId}.{p.Tag} leaves {gapLeftPx:0.0}px chimney gap on left.");
+                Assert.False(gapRightPx > 0.01f && gapRightPx <= 24f, $"{moduleId}.{p.Tag} leaves {gapRightPx:0.0}px chimney gap on right.");
+            }
+
+            // No overlapping platforms (AABB)
+            for (int i = 0; i < lvl.Platforms.Count; i++)
+            {
+                var a = lvl.Platforms[i];
+                for (int j = i + 1; j < lvl.Platforms.Count; j++)
+                {
+                    var b = lvl.Platforms[j];
+                    bool overlap = a.X < b.X + b.W - 0.01f && b.X < a.X + a.W - 0.01f
+                                && a.Y < b.Y + b.H - 0.01f && b.Y < a.Y + a.H - 0.01f;
+                    Assert.False(overlap, $"{moduleId}: overlap between {a.Tag} and {b.Tag}");
+                }
+            }
+        }
+
+        // Temple0 compliance: no items on central Rest halls (R), plus F catchers in both mid-tower (y>20) and summit (y<=20)
+        var temple = ModuleCatalog.BuildSingleModule("Temple0");
+        foreach (var item in temple.ItemAnchors)
+        {
+            foreach (var r in temple.Platforms)
+            {
+                if (r.Tag != "R") continue;
+                bool centeredOnR = MathF.Abs(item.X - (r.X + r.W * 0.5f)) < r.W * 0.5f && r.Y >= item.Y && r.Y - item.Y <= 3f;
+                Assert.False(centeredOnR, $"Temple0 item '{item.Tag}' must be off-route, not directly above central rest hall R.");
+            }
+        }
+
+        Assert.Contains(temple.Platforms, p => p.Kind == "F" && p.Y > 20f);
+        Assert.Contains(temple.Platforms, p => p.Kind == "F" && p.Y <= 20f);
+
+        var tTerrain = Terrain.FromLevel(temple);
+        var tGraph = NavGraph.Build(tTerrain, t, Dt);
+        var tMatch = new Core.Match(temple, t, MatchMode.Solo, new[] { new PlayerSlot("BOT", true) }, 360f);
+        var tBrain = new BotBrain(tGraph, tMatch, 0, new Random(1));
+        for (int i = 0; i < temple.Platforms.Count; i++)
+        {
+            if (temple.Platforms[i].Kind != "F") continue;
+            Assert.NotNull(tGraph.FindPath(i, tBrain.IsGoalBlock));
+        }
+
+        // Mountain1 Exit catcher F3 under slick L4 has recovery path to EXIT
+        var m1 = ModuleCatalog.BuildSingleModule("Mountain1");
+        int f3 = m1.Platforms.FindIndex(p => p.Tag == "F3" && p.Kind == "F" && p.Y < 20f);
+        Assert.True(f3 >= 0, "Expected F3 recovery catcher in Mountain1 Exit.");
+        var m1Graph = NavGraph.Build(Terrain.FromLevel(m1), t, Dt);
+        var m1Match = new Core.Match(m1, t, MatchMode.Solo, new[] { new PlayerSlot("BOT", true) }, 360f);
+        var m1Brain = new BotBrain(m1Graph, m1Match, 0, new Random(1));
+        Assert.NotNull(m1Graph.FindPath(f3, m1Brain.IsGoalBlock));
+    }
+
+    [Fact]
+    public void Temple0_HasHalvedGoalWidth_TwoHigherFlankingLedges_AndHalvedDirectionLockDuration()
+    {
+        var t = Tuning.GddPreset();
+        Assert.Equal(5f, t.DirectionLockDuration);
+
+        var temple = ModuleCatalog.BuildSingleModule("Temple0");
+        var g = Assert.Single(temple.Platforms, p => p.Tag == "G");
+        Assert.Equal(SurfaceKind.Slick, g.Surface);
+        Assert.Equal(52f, g.W * temple.TileSize, 1e-3);
+        Assert.Equal(4, temple.Goal.W);
+
+        var highL = Assert.Single(temple.Platforms, p => p.Tag == "G_HIGH_L");
+        var highR = Assert.Single(temple.Platforms, p => p.Tag == "G_HIGH_R");
+        Assert.True(highL.Y < g.Y && highR.Y < g.Y, "G_HIGH_L and G_HIGH_R must sit higher than Goal pedestal G.");
+        Assert.True(highL.X + highL.W <= temple.Goal.X, "G_HIGH_L must flank outside Goal on the left.");
+        Assert.True(highR.X >= temple.Goal.X + temple.Goal.W, "G_HIGH_R must flank outside Goal on the right.");
+
+        var s3C = Assert.Single(temple.Platforms, p => p.Tag == "S3_C");
+        var fL = Assert.Single(temple.Platforms, p => p.Tag == "F_L");
+        var fR = Assert.Single(temple.Platforms, p => p.Tag == "F_R");
+        Assert.Equal(19f, s3C.Y);
+        Assert.Equal(19f, fL.Y);
+        Assert.Equal(19f, fR.Y);
+
+        var s4L = Assert.Single(temple.Platforms, p => p.Tag == "S4_L");
+        var s4R = Assert.Single(temple.Platforms, p => p.Tag == "S4_R");
+        Assert.Equal(SurfaceKind.Slick, s4L.Surface);
+        Assert.Equal(SurfaceKind.Slick, s4R.Surface);
+        Assert.True(s4L.Y > g.Y && s4L.Y < s3C.Y, "Blue slick platforms S4_L/R sit between Goal pedestal G and bottom row.");
+
+        var graph = NavGraph.Build(Terrain.FromLevel(temple), t, Dt);
+        int idxG = temple.Platforms.FindIndex(p => p.Tag == "G");
+        int idxL = temple.Platforms.FindIndex(p => p.Tag == "G_HIGH_L");
+        int idxR = temple.Platforms.FindIndex(p => p.Tag == "G_HIGH_R");
+        Assert.DoesNotContain(temple.Platforms, p => p.Tag == "ROOF_CAP");
+
+        Assert.True((g.Y - highL.Y) * temple.TileSize >= 48f && (g.Y - highR.Y) * temple.TileSize >= 48f,
+            "Counterplay ledges must sit substantially higher than Goal pedestal G.");
+        Assert.True((g.X - (highL.X + highL.W)) * temple.TileSize >= 64f,
+            "Counterplay ledge G_HIGH_L must sit wide enough outward from G.");
+        Assert.True((highR.X - (g.X + g.W)) * temple.TileSize >= 64f,
+            "Counterplay ledge G_HIGH_R must sit wide enough outward from G.");
+
+        int idxS3C = temple.Platforms.FindIndex(p => p.Tag == "S3_C");
+        int idxS4L = temple.Platforms.FindIndex(p => p.Tag == "S4_L");
+        int idxS4R = temple.Platforms.FindIndex(p => p.Tag == "S4_R");
+
+        Assert.True(graph.Launches(idxG, idxL).Count >= 20, "Players must be able to jump from G up onto G_HIGH_L.");
+        Assert.True(graph.Launches(idxG, idxR).Count >= 20, "Players must be able to jump from G up onto G_HIGH_R.");
+        Assert.True(graph.Launches(idxL, idxG).Count >= 20, "Players must be able to jump back from G_HIGH_L to slick G.");
+        Assert.True(graph.Launches(idxR, idxG).Count >= 20, "Players must be able to jump back from G_HIGH_R to slick G.");
+        Assert.True(graph.Launches(idxS4L, idxG).Count >= 15, "Attackers from S4_L must still land cleanly on slick G.");
+        Assert.True(graph.Launches(idxS4R, idxG).Count >= 15, "Attackers from S4_R must still land cleanly on slick G.");
+        Assert.True(graph.Launches(idxS3C, idxS4L).Count >= 10, "Center bottom platform S3_C must reach S4_L.");
+        Assert.True(graph.Launches(idxS3C, idxS4R).Count >= 10, "Center bottom platform S3_C must reach S4_R.");
+
+        var match = new Core.Match(temple, t, MatchMode.Solo, new[] { new PlayerSlot("BOT", true) }, 360f);
+        var brain = new BotBrain(graph, match, 0, new Random(1));
+        Assert.NotNull(graph.FindPath(idxL, brain.IsGoalBlock));
+        Assert.NotNull(graph.FindPath(idxR, brain.IsGoalBlock));
+    }
 }

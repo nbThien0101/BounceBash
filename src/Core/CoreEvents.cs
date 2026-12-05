@@ -26,6 +26,7 @@ public enum CoreEventKind : byte
     GoalContested = 20,
     GoalReset = 21,
     MatchEnded = 22,
+    ThemeLifeGranted = 23,
 }
 
 /// <summary>Item / status effect types defined by GDD v1.0.1 §1.2.3.</summary>

@@ -24,7 +24,9 @@ public sealed record MatchSetup(
     int Seed,
     MapCombination Combination = MapCombination.CombinationA,
     bool StartInTempleQa = false,
-    string GreyboxChunkId = "");
+    string GreyboxChunkId = "",
+    int LocalP2Index = -1,
+    BotDifficulty BotDifficulty = BotDifficulty.Medium);
 
 /// <summary>
 /// Runs one match scene: renders <see cref="LevelBuilder"/> visuals, feeds keyboard/bot inputs to
@@ -64,15 +66,51 @@ public partial class MatchRunner : Node2D
     private PlayerView[] _views = Array.Empty<PlayerView>();
     private Camera2D _camera = null!;
     private Hud _hud = null!;
+    private const float ChestOpenEnd = 0.85f;
+    private const float ElixirFlyEnd = 1.25f;
+    private const float VictoryPopupDelay = 2.40f;
+
     private MatchSnapshot? _latest;
+    private MatchSnapshot? _victorySnap;
     private bool _resultShown;
+    private bool _hostMatchEndedSent;
+    private float _victoryTimer;
+    private Vector2 _winnerStartPos;
+    private Vector2 _winnerTargetPos;
+    private Vector2 _camStartPos;
     private int _scriptTick;
     private int _lastAppliedEventTick = -1;
     private float _viewHeight;
     private float _chargePulseTimer;
 
+    public bool IsVictorySequenceActive => _victorySnap is not null && !_resultShown;
+    public bool IsResultOverlayVisible => _hud?.IsResultVisible == true;
+    public bool IsWinnerHoldingElixir =>
+        _victorySnap is { Winner: >= 0 } vs
+        && vs.Winner < _views.Length
+        && _views[vs.Winner].IsHoldingVictoryElixir;
+
+    public void BeginWinSequenceForVerify(int winnerIndex)
+    {
+        if (_match is null) return;
+        var winSnap = _match.Capture() with
+        {
+            Outcome = OutcomeKind.Win,
+            Winner = (sbyte)Math.Clamp(winnerIndex, 0, Math.Max(0, _setup.Roster.Length - 1)),
+            Reason = OutcomeReason.GoalHold,
+        };
+        StartVictorySequence(winSnap);
+    }
+
+    public void AdvanceVictorySequenceForVerify(float dt) => StepVictorySequence(dt);
+
     public event Action? RestartRequested;
     public event Action? ExitRequested;
+    public event Action? ReturnToLobbyRequested;
+
+    public bool IsNoticeOpen => _hud is not null && _hud.IsNoticeVisible;
+
+    public void ShowPeerLeftPopup(string title, string detail) => _hud?.ShowNoticePopup(title, detail);
 
     public void Setup(
         MatchSetup setup,
@@ -114,12 +152,14 @@ public partial class MatchRunner : Node2D
         _camera.MakeCurrent();
 
         _hud = new Hud();
-        _hud.Setup(_setup.Roster, _setup.LocalIndex, _t, versus, _setup.Combination, _settings.Brightness, _setup.Role != NetRole.Client);
+        _hud.Setup(_setup.Roster, _setup.LocalIndex, _t, versus, _setup.Combination, _settings.Brightness, _setup.Role != NetRole.Client, _setup.LocalP2Index,
+            string.IsNullOrEmpty(_setup.GreyboxChunkId) ? null : _level);
         _hud.RetryRequested += () => RestartRequested?.Invoke();
         _hud.MenuRequested += () => ExitRequested?.Invoke();
+        _hud.NoticeConfirmed += () => ReturnToLobbyRequested?.Invoke();
         AddChild(_hud);
 
-        _audio.SetMusicForSector(0, false, true);
+        _audio.SetMapMusic(_level, _camera.Position.Y, false, true);
 
         if (_setup.Role == NetRole.Client)
         {
@@ -141,7 +181,7 @@ public partial class MatchRunner : Node2D
         {
             for (int i = 0; i < n; i++)
                 if (_setup.Roster[i].IsBot || (_setup.LocalAutopilot && i == _setup.LocalIndex))
-                    _brains[i] = new BotBrain(graph, _match, i, new Random(_setup.Seed * 31 + i));
+                    _brains[i] = new BotBrain(graph, _match, i, new Random(_setup.Seed * 31 + i), _setup.BotDifficulty);
         }
 
         if (_setup.StartInTempleQa)
@@ -169,6 +209,12 @@ public partial class MatchRunner : Node2D
 
     public override void _PhysicsProcess(double delta)
     {
+        if (IsNoticeOpen)
+        {
+            if (Input.IsActionJustPressed("ui_accept") || Input.IsActionJustPressed("ui_cancel"))
+                _hud.ConfirmNotice();
+            return;
+        }
         if (Input.IsActionJustPressed("ui_cancel")) { ExitRequested?.Invoke(); return; }
         float dt = (float)delta;
 
@@ -179,7 +225,11 @@ public partial class MatchRunner : Node2D
         {
             var keys = _setup.LocalAutopilot ? ScriptedClimb() : InputSetup.ReadLocal();
             _net!.SendInput(keys.Pack());
-            if (_latest is not null)
+            if (_victorySnap is not null)
+            {
+                StepVictorySequence(dt);
+            }
+            else if (_latest is not null)
             {
                 if (_latest.Outcome == OutcomeKind.None) PumpLocalChargeAudio(_latest, dt);
                 Render(_latest, dt);
@@ -190,6 +240,8 @@ public partial class MatchRunner : Node2D
         var match = _match!;
         if (match.IsOver)
         {
+            if (_victorySnap is not null)
+                StepVictorySequence(dt);
             if (Input.IsActionJustPressed(InputSetup.Restart)) RestartRequested?.Invoke();
             return;
         }
@@ -197,6 +249,8 @@ public partial class MatchRunner : Node2D
         for (int i = 0; i < _inputs.Length; i++)
         {
             if (_brains[i] is BotBrain brain) _inputs[i] = brain.Think(dt);
+            else if (_setup.LocalP2Index >= 0 && i == _setup.LocalIndex) _inputs[i] = InputSetup.ReadLocalP1();
+            else if (_setup.LocalP2Index >= 0 && i == _setup.LocalP2Index) _inputs[i] = InputSetup.ReadLocalP2();
             else if (i == _setup.LocalIndex) _inputs[i] = InputSetup.ReadLocal();
             else _inputs[i] = InputFrame.Unpack(_net?.InputOf(_setup.PeerIds[i]) ?? 0);
         }
@@ -219,9 +273,10 @@ public partial class MatchRunner : Node2D
     private void PumpLocalChargeAudio(MatchSnapshot s, float dt)
     {
         bool anyCharging = false;
-        if (_setup.LocalIndex >= 0 && _setup.LocalIndex < s.Players.Length)
+        foreach (int idx in new[] { _setup.LocalIndex, _setup.LocalP2Index })
         {
-            var lp = s.Players[_setup.LocalIndex];
+            if (idx < 0 || idx >= s.Players.Length) continue;
+            var lp = s.Players[idx];
             if (lp.ChargeQ > 0f && lp.Status == PlayerStatus.Active)
             {
                 anyCharging = true;
@@ -231,6 +286,7 @@ public partial class MatchRunner : Node2D
                     _chargePulseTimer = 0f;
                     _audio.PlayChargePulse(lp.ChargeQ, lp.ChargeRising, false);
                 }
+                break;
             }
         }
         if (!anyCharging) _chargePulseTimer = 0f;
@@ -293,6 +349,9 @@ public partial class MatchRunner : Node2D
                     return $"{NameOf(ev.PlayerIndex)} bật Kinetic Nullifier (8s)!";
                 }
                 return null;
+            case CoreEventKind.ThemeLifeGranted:
+                color = new Color("ffd166");
+                return $"{NameOf(ev.PlayerIndex)} sang chặng mới (+1 mạng)!";
             case CoreEventKind.DirectionLocked:
                 color = new Color("ff595e");
                 return $"{NameOf(ev.PlayerIndex)} khóa nhảy {(ev.Value < 0 ? "TRÁI" : "PHẢI")} của {NameOf(ev.TargetIndex)}!";
@@ -308,12 +367,25 @@ public partial class MatchRunner : Node2D
     {
         int i = Array.IndexOf(_setup.PeerIds, peerId);
         if (i < 0 || _match is null) return;
-        _match.Eliminate(i);
-        _hud.PushToast($"{_setup.Roster[i].Name} mất kết nối — Bị loại", new Color("ff6b6b"));
+        if (!_match.IsOver)
+        {
+            _match.Eliminate(i);
+            _hud.PushToast($"{_setup.Roster[i].Name} mất kết nối — Bị loại", new Color("ff6b6b"));
+        }
+        else
+        {
+            _hud.PushToast($"{_setup.Roster[i].Name} đã rời phòng LAN", new Color("ff6b6b"));
+        }
     }
 
     private void Render(MatchSnapshot s, float dt)
     {
+        if (_victorySnap is not null)
+        {
+            StepVictorySequence(dt);
+            return;
+        }
+
         for (int i = 0; i < _views.Length && i < s.Players.Length; i++) _views[i].Apply(s.Players[i], dt);
         _visuals.Traps.Apply(s.Traps, dt);
         _visuals.Items.Apply(s.Items, dt);
@@ -321,16 +393,103 @@ public partial class MatchRunner : Node2D
 
         _camera.Position = new Vector2(_level.WidthPx / 2f, s.CameraTop + _viewHeight / 2f);
 
-        bool peak = s.Contested || s.Players.Any(p => p.GoalTime > 0f);
-        _audio.SetMusicForSector(s.CurrentSector, peak, s.Outcome == OutcomeKind.None);
+        bool peak = s.Contested || s.GoalHolder >= 0;
+        _audio.SetMapMusic(_level, _camera.Position.Y, peak, s.Outcome == OutcomeKind.None);
 
         _hud.Apply(s, dt);
         if (s.Outcome == OutcomeKind.None || _resultShown) return;
 
+        if (s.Outcome == OutcomeKind.Win && s.Winner >= 0 && s.Winner < _setup.Roster.Length && s.Winner < _views.Length)
+        {
+            StartVictorySequence(s);
+            return;
+        }
+
+        ShowFinalResultPopup(s);
+    }
+
+    private void StartVictorySequence(MatchSnapshot s)
+    {
+        _victorySnap = s;
+        _victoryTimer = 0f;
+        _camStartPos = _camera.Position;
+        var chestBase = _visuals.Goal.ChestAnchorWorld;
+        var winnerView = _views[s.Winner];
+        _winnerStartPos = winnerView.Position;
+
+        bool nearPedestal = MathF.Abs(winnerView.Position.Y - chestBase.Y) < 32f
+                         && MathF.Abs(winnerView.Position.X - chestBase.X) < 60f;
+        float targetX = nearPedestal
+            ? (winnerView.Position.X < chestBase.X ? chestBase.X - 18f : chestBase.X + 18f)
+            : chestBase.X + 18f;
+        _winnerTargetPos = new Vector2(targetX, chestBase.Y);
+
+        if (_setup.Role == NetRole.Host && !_hostMatchEndedSent)
+        {
+            _hostMatchEndedSent = true;
+            _net!.EndMatch();
+        }
+        StepVictorySequence(0f);
+    }
+
+    private void StepVictorySequence(float dt)
+    {
+        if (_victorySnap is null || _victorySnap.Winner < 0 || _victorySnap.Winner >= _views.Length) return;
+        _victoryTimer += dt;
+        if (dt > 0f) _hud.Apply(_victorySnap, dt);
+
+        int winner = _victorySnap.Winner;
+        var chestBase = _visuals.Goal.ChestAnchorWorld;
+
+        float minCamY = _viewHeight * 0.5f;
+        float targetCamY = Mathf.Clamp(_visuals.Goal.CenterWorld.Y + 24f, minCamY, Mathf.Max(minCamY, _level.HeightPx - minCamY));
+        float camT = Mathf.Clamp(_victoryTimer / 0.5f, 0f, 1f);
+        float camEase = camT * camT * (3f - 2f * camT);
+        _camera.Position = _camStartPos.Lerp(new Vector2(_level.WidthPx / 2f, targetCamY), camEase);
+
+        float moveT = Mathf.Clamp(_victoryTimer / 0.45f, 0f, 1f);
+        float moveEase = moveT * moveT * (3f - 2f * moveT);
+        _views[winner].Position = _winnerStartPos.Lerp(_winnerTargetPos, moveEase);
+
+        float openProgress = Mathf.Clamp(_victoryTimer / 0.75f, 0f, 1f);
+        if (_victoryTimer < ChestOpenEnd)
+        {
+            _visuals.Goal.SetVictorySequence(openProgress, elixirWorldOverride: null, hideElixirInChest: false);
+            _views[winner].SetVictoryCelebration(holdingElixir: false, _victoryTimer);
+        }
+        else if (_victoryTimer < ElixirFlyEnd)
+        {
+            float flyT = (_victoryTimer - ChestOpenEnd) / (ElixirFlyEnd - ChestOpenEnd);
+            float ease = flyT * flyT * (3f - 2f * flyT);
+            var startElixir = chestBase + new Vector2(0f, -28f);
+            var endElixir = _views[winner].Position + new Vector2(0f, -36f);
+            var arcPos = startElixir.Lerp(endElixir, ease) + new Vector2(0f, -16f * Mathf.Sin(flyT * Mathf.Pi));
+            _visuals.Goal.SetVictorySequence(1f, elixirWorldOverride: arcPos, hideElixirInChest: false);
+            _views[winner].SetVictoryCelebration(holdingElixir: false, _victoryTimer);
+        }
+        else
+        {
+            _visuals.Goal.SetVictorySequence(1f, elixirWorldOverride: null, hideElixirInChest: true);
+            _views[winner].SetVictoryCelebration(holdingElixir: true, _victoryTimer - ElixirFlyEnd);
+        }
+
+        if (_victoryTimer >= VictoryPopupDelay && !_resultShown)
+            ShowFinalResultPopup(_victorySnap);
+    }
+
+    private void ShowFinalResultPopup(MatchSnapshot s)
+    {
+        if (_resultShown) return;
         _resultShown = true;
         BuildResult(s, out string title, out string detail, out Color col);
-        _hud.ShowResult(title, detail, col);
-        if (_setup.Role == NetRole.Host) _net!.EndMatch();
+        bool showChest = s.Outcome == OutcomeKind.Win && s.Winner >= 0 && s.Winner < _setup.Roster.Length;
+        var winnerGender = showChest ? _setup.Roster[s.Winner].Gender : CharacterGender.Male;
+        _hud.ShowResult(title, detail, col, showChest, s.Winner, winnerGender);
+        if (_setup.Role == NetRole.Host && !_hostMatchEndedSent)
+        {
+            _hostMatchEndedSent = true;
+            _net!.EndMatch();
+        }
     }
 
     private void BuildResult(MatchSnapshot s, out string title, out string detail, out Color col)
@@ -352,7 +511,7 @@ public partial class MatchRunner : Node2D
             return;
         }
 
-        bool isLocalWin = s.Winner == _setup.LocalIndex;
+        bool isLocalWin = _setup.LocalP2Index < 0 && s.Winner == _setup.LocalIndex;
         title = isLocalWin ? "CHIẾN THẮNG!" : $"{_setup.Roster[s.Winner].Name} THẮNG!";
         col = isLocalWin ? new Color("ffd166") : PlayerView.Palette[s.Winner % PlayerView.Palette.Length];
         string why = s.Reason == OutcomeReason.GoalHold

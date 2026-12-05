@@ -50,3 +50,13 @@ Chạy tổ hợp A & B hoàn chỉnh qua màn chơi bình thường: khởi ch�
 - **Núi 0 (tắt chỉ dẫn):** Cho người mới tự chọn đường lên `R` từ `E`, sau đó yêu cầu đổi sang cách còn lại (`A→W→R` vs `B→R`); mục tiêu ≥ 4/5 lên được `R` trong ≤ 3 lần thử.
 - **Rừng 1 (2 rồi 4 người):** Một người giữ `J`, người còn lại xuất phát tại `E` — kiểm tra người đến sau có đọc ra lối vòng `A→B→D→X` mà không cần tranh `J`.
 - **Núi 1 (tắt chỉ dẫn):** Cho người mới thử `K→L` và ghi lại có chủ động đọc ra gờ hãm `H` ở lượt sau hay không, cùng số lần hụt vào `F`.
+
+## Guideline duyệt hình ảnh ở 640 × 360
+
+| Vị trí | Cách thể hiện | Tiêu chí duyệt |
+|---|---|---|
+| Núi 0, cú A → vách trái → R | Vẽ dải đá sáng và các vết xước trên mặt vách sau lớp đá đặc. Giới hạn dải sáng trong đoạn giữa A và R. | Từ A nhìn thấy mặt phản xạ. Khi tắt đường dự đoán, người chơi có thể chỉ ra nơi định va trước khi nhả nút. |
+| Rừng 1, cành J | Dùng chạc gỗ hai nhánh có đường viền tương phản ở đầu ngoài của J. Chừa mặt đáp để nhìn rõ chân nhân vật. | Từ E phân biệt được J với cành rộng D. Khi có người giữ J, người tới sau vẫn nhìn thấy đường vòng qua D. |
+| HUD của bốn greybox | Hiện tên chunk đang chạy. Tính độ cao từ chân tại điểm xuất phát, mỗi tile tương ứng một mét trên HUD. | Khởi động từng chunk thấy đúng tên và 0 m. Leo lên một bệ làm số mét tăng theo độ chênh thực tế. |
+
+**Cách kiểm tra.** Chụp cả bốn chunk ở 640 × 360 với HUD và nền thật. Đối chiếu dấu hiệu tại kích thước gốc rồi chạy lại bộ test đường nhảy, mối nối và tháp đầy đủ. Dùng buổi playtest nhóm ở mục trên để xác nhận người chơi tự đọc được đường khi không có người hướng dẫn.

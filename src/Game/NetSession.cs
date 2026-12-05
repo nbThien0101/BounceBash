@@ -21,26 +21,33 @@ public partial class NetSession : Node
 
     private ENetMultiplayerPeer? _peer;
     private readonly Dictionary<long, byte> _inputs = new();
+    private readonly HashSet<long> _leftSinceMatchStart = new();
     private bool _inMatch;
+    private bool _matchSessionActive;
 
     public List<long> Slots { get; } = new();
     public List<CharacterGender> Genders { get; } = new();
     public MapCombination LobbyCombination { get; set; } = MapCombination.Random;
+    public BotDifficulty LobbyBotDifficulty { get; set; } = BotDifficulty.Medium;
     public int ActivePort { get; private set; } = 7777;
 
     public bool IsHost { get; private set; }
     public bool IsOnline => _peer is not null;
     public long LocalId => IsOnline ? Multiplayer.GetUniqueId() : 1;
+    public bool HasPeerLeftSinceMatchStart => _leftSinceMatchStart.Count > 0;
+    public int LeftPeerCountSinceMatchStart => _leftSinceMatchStart.Count;
+    public bool CanStartMatch => IsHost && Slots.Count >= 2;
 
     public event Action? LobbyChanged;
     public event Action<string>? Failed;
-    public event Action<long[], CharacterGender[], MapCombination, int>? MatchStarted;
+    public event Action<long[], CharacterGender[], MapCombination, BotDifficulty, int>? MatchStarted;
     public event Action<byte[]>? SnapshotReceived;
     public event Action<int, CoreEvent[]>? EventsReceived;
     public event Action<long>? PeerLeft;
     public event Action? HostLost;
+    public event Action? ReturnedToLobby;
 
-    public Error Host(int port, CharacterGender hostGender, MapCombination combo)
+    public Error Host(int port, CharacterGender hostGender, MapCombination combo, BotDifficulty botDifficulty = BotDifficulty.Medium)
     {
         Leave();
         var peer = new ENetMultiplayerPeer();
@@ -49,7 +56,10 @@ public partial class NetSession : Node
         Attach(peer);
         ActivePort = port;
         IsHost = true;
+        _matchSessionActive = false;
+        _leftSinceMatchStart.Clear();
         LobbyCombination = combo;
+        LobbyBotDifficulty = botDifficulty;
         Slots.Clear();
         Genders.Clear();
         Slots.Add(1);
@@ -88,6 +98,8 @@ public partial class NetSession : Node
         }
         IsHost = false;
         _inMatch = false;
+        _matchSessionActive = false;
+        _leftSinceMatchStart.Clear();
         Slots.Clear();
         Genders.Clear();
         _inputs.Clear();
@@ -134,6 +146,13 @@ public partial class NetSession : Node
         BroadcastLobby();
     }
 
+    public void SetBotDifficulty(BotDifficulty difficulty)
+    {
+        if (!IsHost || _inMatch) return;
+        LobbyBotDifficulty = difficulty;
+        BroadcastLobby();
+    }
+
     public void StartMatch(int seed)
     {
         if (!IsHost || Slots.Count < 2) return;
@@ -141,11 +160,32 @@ public partial class NetSession : Node
             Slots.ToArray(),
             Genders.Select(g => (byte)g).ToArray(),
             (byte)LobbyCombination,
+            (byte)LobbyBotDifficulty,
             seed,
             LevelData.CurrentCatalogVersion);
     }
 
     public void EndMatch() => _inMatch = false;
+
+    public void ReturnToLobby()
+    {
+        if (!IsHost) return;
+        _inMatch = false;
+        _matchSessionActive = false;
+        _leftSinceMatchStart.Clear();
+        _inputs.Clear();
+        BroadcastLobby();
+        if (Multiplayer.GetPeers().Length > 0)
+            Rpc(MethodName.ReceiveReturnToLobby);
+        ReturnedToLobby?.Invoke();
+    }
+
+    internal void SimulateMatchActiveForVerify()
+    {
+        _inMatch = true;
+        _matchSessionActive = true;
+        _leftSinceMatchStart.Clear();
+    }
 
     public void SendInput(byte keys)
     {
@@ -193,18 +233,21 @@ public partial class NetSession : Node
         BroadcastLobby();
     }
 
-    private void OnPeerDisconnected(long id)
+    private void OnPeerDisconnected(long id) => HandlePeerDisconnected(id);
+
+    internal void HandlePeerDisconnected(long id)
     {
         if (!IsHost) return;
         _inputs.Remove(id);
-        if (_inMatch) { PeerLeft?.Invoke(id); return; }
         int idx = Slots.IndexOf(id);
         if (idx >= 0)
         {
             Slots.RemoveAt(idx);
-            Genders.RemoveAt(idx);
+            if (idx < Genders.Count) Genders.RemoveAt(idx);
         }
-        BroadcastLobby();
+        if (_inMatch || _matchSessionActive) _leftSinceMatchStart.Add(id);
+        PeerLeft?.Invoke(id);
+        if (!_inMatch) BroadcastLobby();
     }
 
     private void OnConnectionFailed()
@@ -223,7 +266,7 @@ public partial class NetSession : Node
     {
         LobbyChanged?.Invoke();
         if (Multiplayer.GetPeers().Length > 0)
-            Rpc(MethodName.ReceiveLobby, Slots.ToArray(), Genders.Select(g => (byte)g).ToArray(), (byte)LobbyCombination);
+            Rpc(MethodName.ReceiveLobby, Slots.ToArray(), Genders.Select(g => (byte)g).ToArray(), (byte)LobbyCombination, (byte)LobbyBotDifficulty);
     }
 
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
@@ -253,18 +296,19 @@ public partial class NetSession : Node
     }
 
     [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void ReceiveLobby(long[] slots, byte[] genders, byte combo)
+    private void ReceiveLobby(long[] slots, byte[] genders, byte combo, byte botDifficulty)
     {
         Slots.Clear();
         Slots.AddRange(slots);
         Genders.Clear();
         foreach (byte g in genders) Genders.Add((CharacterGender)g);
         LobbyCombination = (MapCombination)combo;
+        LobbyBotDifficulty = botDifficulty <= (byte)BotDifficulty.Hard ? (BotDifficulty)botDifficulty : BotDifficulty.Medium;
         LobbyChanged?.Invoke();
     }
 
     [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void ReceiveStart(long[] slots, byte[] genders, byte combo, int seed, string catalogVersion)
+    private void ReceiveStart(long[] slots, byte[] genders, byte combo, byte botDifficulty, int seed, string catalogVersion)
     {
         if (catalogVersion != LevelData.CurrentCatalogVersion)
         {
@@ -273,15 +317,29 @@ public partial class NetSession : Node
             return;
         }
         _inMatch = true;
+        _matchSessionActive = true;
+        _leftSinceMatchStart.Clear();
         _inputs.Clear();
         var gArr = genders.Select(b => (CharacterGender)b).ToArray();
+        var resolvedDiff = botDifficulty <= (byte)BotDifficulty.Hard ? (BotDifficulty)botDifficulty : BotDifficulty.Medium;
         if (!IsHost)
         {
             Slots.Clear(); Slots.AddRange(slots);
             Genders.Clear(); Genders.AddRange(gArr);
             LobbyCombination = (MapCombination)combo;
+            LobbyBotDifficulty = resolvedDiff;
         }
-        MatchStarted?.Invoke(slots.ToArray(), gArr, (MapCombination)combo, seed);
+        MatchStarted?.Invoke(slots.ToArray(), gArr, (MapCombination)combo, resolvedDiff, seed);
+    }
+
+    [Rpc(MultiplayerApi.RpcMode.Authority, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveReturnToLobby()
+    {
+        _inMatch = false;
+        _matchSessionActive = false;
+        _leftSinceMatchStart.Clear();
+        _inputs.Clear();
+        ReturnedToLobby?.Invoke();
     }
 
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.UnreliableOrdered, TransferChannel = 1)]

@@ -213,6 +213,7 @@ public class ComplianceTests
         var snap = m.Capture();
         var copy = MatchSnapshot.Deserialize(snap.Serialize());
         Assert.Equal(snap.Tick, copy.Tick);
+        Assert.Equal(snap.GoalHolder, copy.GoalHolder);
         Assert.Equal(snap.CurrentSector, copy.CurrentSector);
         Assert.Equal(snap.Players[0].NullifierLeft, copy.Players[0].NullifierLeft, 1e-4f);
         Assert.True(copy.Players[0].NullifierLeft > 2.45f);
@@ -230,5 +231,25 @@ public class ComplianceTests
         Assert.Equal(2, evCopy.Length);
         Assert.Equal(evs[0], evCopy[0]);
         Assert.Equal(evs[1], evCopy[1]);
+    }
+
+    [Fact]
+    public void BotDifficulty_ScalesReactionTimeAndChargeJitterMonotonically()
+    {
+        var level = ModuleCatalog.BuildTower(MapCombination.CombinationA, 42, out _);
+        var terrain = Terrain.FromLevel(level);
+        var t = Tuning.GddPreset();
+        var graph = NavGraph.Build(terrain, t, Dt);
+        var match = new Core.Match(level, t, MatchMode.Versus,
+            new[] { new PlayerSlot("P1", false), new PlayerSlot("P2", true) }, 360f);
+
+        var easy = new BotBrain(graph, match, 1, new System.Random(1), BotDifficulty.Easy);
+        var medium = new BotBrain(graph, match, 1, new System.Random(1), BotDifficulty.Medium);
+        var hard = new BotBrain(graph, match, 1, new System.Random(1), BotDifficulty.Hard);
+
+        Assert.True(easy.EffectiveReactionTime > medium.EffectiveReactionTime);
+        Assert.True(medium.EffectiveReactionTime > hard.EffectiveReactionTime);
+        Assert.True(easy.EffectiveChargeJitterTicks > medium.EffectiveChargeJitterTicks);
+        Assert.Equal(0, hard.EffectiveChargeJitterTicks);
     }
 }

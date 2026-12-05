@@ -31,10 +31,30 @@ public partial class AudioManager : Node
     public int LastSfxTriggerCount { get; private set; }
     public int SuppressedSpamCount { get; private set; }
 
+    public int PlaylistTrackCount(int themeIndex) =>
+        themeIndex >= 0 && themeIndex < _music.Length && _music[themeIndex].Stream is AudioStreamPlaylist pl
+            ? pl.StreamCount
+            : 0;
+
+    public bool IsPlaylistShuffled(int themeIndex) =>
+        themeIndex >= 0 && themeIndex < _music.Length && _music[themeIndex].Stream is AudioStreamPlaylist pl && pl.Shuffle;
+
+    public float TargetMixOf(int themeIndex) =>
+        themeIndex >= 0 && themeIndex < _mix.Length ? _mix[themeIndex] : 0f;
+
     private readonly Dictionary<string, AudioStream> _streams = new();
     private readonly List<AudioStreamPlayer> _sfxPool = new();
     private readonly List<AudioStreamPlayer> _voicePool = new();
-    private AudioStreamPlayer _bgmPlayer = null!;
+    private readonly AudioStreamPlayer[] _music = new AudioStreamPlayer[4];
+    private readonly float[] _mix = new float[4];
+    private const float MixHalfWidth = 80f;
+    private static readonly string[][] Playlists =
+    {
+        new[] { "bgm_sector1_forest", "bgm_forest_glade", "bgm_forest_melody" },
+        new[] { "bgm_sector2_mountain", "bgm_mountain_ascent", "bgm_mountain_pass" },
+        new[] { "bgm_sector3_temple", "bgm_temple_approach", "bgm_temple_procession" },
+        new[] { "bgm_temple_peak" }
+    };
     private readonly Dictionary<string, ulong> _lastEventMsec = new();
     private AudioStreamPlayer? _humanChargePlayer;
 
@@ -45,7 +65,7 @@ public partial class AudioManager : Node
         "sfx_trap_warn", "sfx_trap_break", "sfx_trap_restore",
         "sfx_goal_tick", "sfx_contested", "sfx_goal_reset",
         "voice_male_jump", "voice_female_jump", "voice_male_oof", "voice_female_oof",
-        "bgm_sector1_forest", "bgm_sector2_mountain", "bgm_sector3_temple", "bgm_temple_peak",
+
     };
 
     public override void _Ready()
@@ -69,19 +89,22 @@ public partial class AudioManager : Node
 
     private void LoadStreams()
     {
-        foreach (string key in AllAudioKeys)
+        var keys = new List<string>(AllAudioKeys);
+        foreach (var playlist in Playlists) keys.AddRange(playlist);
+        foreach (string key in keys)
         {
             string path = $"res://assets/audio/{key}.wav";
+            bool isMusic = key.StartsWith("bgm_");
+            if (isMusic)
+            {
+                string oggPath = $"res://assets/audio/{key}.ogg";
+                if (ResourceLoader.Exists(oggPath)) path = oggPath;
+            }
             if (!ResourceLoader.Exists(path)) continue;
             var stream = GD.Load<AudioStream>(path);
             if (stream is null) continue;
-            if (key.StartsWith("bgm_") && stream is AudioStreamWav wav && wav.LoopMode == AudioStreamWav.LoopModeEnum.Disabled)
-            {
-                wav.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
-                wav.LoopBegin = 0;
-                if (wav.Format == AudioStreamWav.FormatEnum.Format16Bits)
-                    wav.LoopEnd = wav.Data.Length / (wav.Stereo ? 4 : 2);
-            }
+            if (isMusic && stream is AudioStreamOggVorbis ogg) ogg.Loop = false;
+            if (isMusic && stream is AudioStreamWav wav) wav.LoopMode = AudioStreamWav.LoopModeEnum.Disabled;
             _streams[key] = stream;
         }
     }
@@ -100,8 +123,19 @@ public partial class AudioManager : Node
             AddChild(p);
             _voicePool.Add(p);
         }
-        _bgmPlayer = new AudioStreamPlayer { Bus = BusMusic };
-        AddChild(_bgmPlayer);
+        for (int i = 0; i < Playlists.Length; i++)
+        {
+            var playlist = new AudioStreamPlaylist { StreamCount = 0, Loop = true, Shuffle = true, FadeTime = 0.35f };
+            foreach (var key in Playlists[i])
+            {
+                if (!_streams.TryGetValue(key, out var stream)) continue;
+                int slot = playlist.StreamCount;
+                playlist.StreamCount = slot + 1;
+                playlist.SetListStream(slot, stream);
+            }
+            _music[i] = new AudioStreamPlayer { Bus = BusMusic, Stream = playlist, VolumeLinear = 0f };
+            AddChild(_music[i]);
+        }
     }
 
     public void SyncBusVolumes(float musicLinear, float sfxLinear)
@@ -128,41 +162,69 @@ public partial class AudioManager : Node
 
     public void SetMusicForSector(int sectorIndex, bool isTemplePeak, bool isInMatch)
     {
-        BgmTrack desired = !isInMatch
-            ? BgmTrack.MenuForest
-            : (isTemplePeak && sectorIndex >= 2
-                ? BgmTrack.TemplePeak
-                : sectorIndex switch
-                {
-                    >= 2 => BgmTrack.Sector3Temple,
-                    1 => BgmTrack.Sector2Mountain,
-                    _ => BgmTrack.Sector1Forest,
-                });
+        int theme = Mathf.Clamp(sectorIndex, 0, 2);
+        SetMix(theme, theme, 0f, isTemplePeak, isInMatch);
+    }
 
-        if (desired == ActiveBgmTrack && _bgmPlayer.Playing) return;
-        ActiveBgmTrack = desired;
-
-        string key = desired switch
+    internal void SetMapMusic(LevelData level, float centerY, bool peak, bool inMatch)
+    {
+        var sectors = level.Sectors;
+        int theme = sectors.Count > 0 ? (int)sectors[0].Theme : 0;
+        for (int i = 1; i < sectors.Count; i++)
         {
-            BgmTrack.MenuForest or BgmTrack.Sector1Forest => "bgm_sector1_forest",
-            BgmTrack.Sector2Mountain => "bgm_sector2_mountain",
-            BgmTrack.Sector3Temple => "bgm_sector3_temple",
-            BgmTrack.TemplePeak => "bgm_temple_peak",
-            _ => "",
-        };
+            float seam = sectors[i - 1].TopTileY * level.TileSize;
+            if (centerY > seam + MixHalfWidth) break;
+            if (centerY >= seam - MixHalfWidth)
+            {
+                float blend = (seam + MixHalfWidth - centerY) / (2f * MixHalfWidth);
+                SetMix(theme, (int)sectors[i].Theme, blend, peak, inMatch);
+                return;
+            }
+            theme = (int)sectors[i].Theme;
+        }
+        SetMix(theme, theme, 0f, peak, inMatch);
+    }
 
-        if (!string.IsNullOrEmpty(key) && _streams.TryGetValue(key, out var stream))
+    private void SetMix(int from, int to, float blend, bool peak, bool inMatch)
+    {
+        System.Array.Clear(_mix);
+        if (!inMatch)
         {
-            _bgmPlayer.Stream = stream;
-            _bgmPlayer.VolumeDb = isInMatch ? -6.0f : -11.0f;
-            _bgmPlayer.Play();
+            ActiveBgmTrack = BgmTrack.MenuForest;
+            _mix[0] = Mathf.DbToLinear(-11f);
+            return;
+        }
+        if (peak && from == (int)SectorTheme.Temple) from = 3;
+        if (peak && to == (int)SectorTheme.Temple) to = 3;
+        ActiveBgmTrack = (BgmTrack)((blend < 0.5f ? from : to) + 2);
+        float gain = Mathf.DbToLinear(-6f);
+        _mix[from] += gain * (1f - blend);
+        _mix[to] += gain * blend;
+    }
+
+    public override void _Process(double delta)
+    {
+        for (int i = 0; i < _music.Length; i++)
+        {
+            var player = _music[i];
+            float target = _mix[i];
+            if (target > 0f && !player.Playing) player.Play();
+            if (!player.Playing) continue;
+            float gain = Mathf.MoveToward(player.VolumeLinear, target, (float)delta * 0.5f);
+            player.VolumeLinear = gain;
+            if (gain == 0f && target == 0f) player.Stop();
         }
     }
 
     public void StopMusic()
     {
         ActiveBgmTrack = BgmTrack.None;
-        _bgmPlayer.Stop();
+        System.Array.Clear(_mix);
+        foreach (var player in _music)
+        {
+            player.Stop();
+            player.VolumeLinear = 0f;
+        }
     }
 
     public void HandleCoreEvent(in CoreEvent ev, PlayerSlot[] roster)
@@ -202,6 +264,9 @@ public partial class AudioManager : Node
                 break;
             case CoreEventKind.DirectionLocked:
                 PlayItemEffect(ItemEffectType.DirectionLock);
+                break;
+            case CoreEventKind.ThemeLifeGranted:
+                PlayItemEffect(ItemEffectType.Recovery);
                 break;
             case CoreEventKind.TrapWarn:
                 PlayTrapCue("warn");

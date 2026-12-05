@@ -32,6 +32,8 @@ public sealed class Lives
         return IsEliminated;
     }
 
+    internal void GrantThemeLife() => Current++;
+
     /// <summary>Recovery Buff: +1 if missing a life and not eliminated. Returns true if healed.</summary>
     public bool TryRecover()
     {

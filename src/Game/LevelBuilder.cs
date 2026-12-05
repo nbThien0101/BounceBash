@@ -154,6 +154,8 @@ public static partial class LevelBuilder
                 }
             }
 
+            DrawMountainBounceFace(ts);
+
             // 3. Outer wall carved stone keystones at unified sector seams
             foreach (var s in _level.Sectors)
             {
@@ -304,38 +306,66 @@ public static partial class LevelBuilder
 
         private void DrawDesignIntentBackdropCues(float ts)
         {
-            PlatformData? c1e = null, c1s = null, c1r = null, b1Item = null, c1a = null;
-            foreach (var p in _level.Platforms)
+            foreach (var s in _level.Sectors)
             {
-                if (p.Tag == "C1_E") c1e = p;
-                else if (p.Tag == "C1_S") c1s = p;
-                else if (p.Tag == "C1_R") c1r = p;
-                else if (p.Tag == "B1_ITEM") b1Item = p;
-                else if (p.Tag == "C1_A") c1a = p;
-            }
+                float yMin = s.TopTileY;
+                float yMax = s.TopTileY + s.HeightTiles;
 
-            // Forest0: dark slanted canopy trunk behind E -> S -> R + warm sunlit opening behind right item branch I
-            if (c1e is not null && c1s is not null && c1r is not null && b1Item is not null)
-            {
-                var pE = new Vector2((c1e.X + 2.5f) * ts, c1e.Y * ts);
-                var pS = new Vector2((c1s.X + c1s.W * 0.65f) * ts, c1s.Y * ts);
-                var pR = new Vector2((c1r.X + c1r.W * 0.45f) * ts, c1r.Y * ts);
-                DrawLine(pE, pS, new Color(0.08f, 0.14f, 0.10f, 0.55f), 20f);
-                DrawLine(pS, pR, new Color(0.08f, 0.14f, 0.10f, 0.50f), 16f);
-
-                var iCenter = new Vector2((b1Item.X + b1Item.W * 0.5f) * ts, (b1Item.Y - 1.5f) * ts);
-                DrawCircle(iCenter, 44f, new Color(0.82f, 0.94f, 0.52f, 0.10f));
-                DrawCircle(iCenter, 24f, new Color(0.95f, 0.96f, 0.62f, 0.14f));
-            }
-
-            // Mountain0: subtle bright carved-stone reflection streak on left wall W between C1_A and C1_R
-            if (c1a is not null && c1r is not null && ThemeAtTileY(c1a.Y) == SectorTheme.Mountain)
-            {
-                float topY = c1r.Y * ts + 6f;
-                float botY = c1a.Y * ts - 8f;
-                if (botY > topY + 12f)
+                if (s.ModuleId.Equals("Forest0", StringComparison.OrdinalIgnoreCase))
                 {
-                    DrawRect(new Rect2(29f, topY, 3f, botY - topY), new Color(0.72f, 0.90f, 1.0f, 0.52f), true);
+                    PlatformData? c1e = null, c1s = null, c1r = null, b1Item = null;
+                    foreach (var p in _level.Platforms)
+                    {
+                        if (p.Y < yMin || p.Y >= yMax) continue;
+                        if (p.Tag == "C1_E") c1e = p;
+                        else if (p.Tag == "C1_S") c1s = p;
+                        else if (p.Tag == "C1_R") c1r = p;
+                        else if (p.Tag == "B1_ITEM") b1Item = p;
+                    }
+                    if (c1e is not null && c1s is not null && c1r is not null && b1Item is not null)
+                    {
+                        var pE = new Vector2((c1e.X + 2.5f) * ts, c1e.Y * ts);
+                        var pS = new Vector2((c1s.X + c1s.W * 0.65f) * ts, c1s.Y * ts);
+                        var pR = new Vector2((c1r.X + c1r.W * 0.45f) * ts, c1r.Y * ts);
+                        DrawLine(pE, pS, new Color(0.08f, 0.14f, 0.10f, 0.55f), 20f);
+                        DrawLine(pS, pR, new Color(0.08f, 0.14f, 0.10f, 0.50f), 16f);
+
+                        var iCenter = new Vector2((b1Item.X + b1Item.W * 0.5f) * ts, (b1Item.Y - 1.5f) * ts);
+                        DrawCircle(iCenter, 44f, new Color(0.82f, 0.94f, 0.52f, 0.10f));
+                        DrawCircle(iCenter, 24f, new Color(0.95f, 0.96f, 0.62f, 0.14f));
+                    }
+                }
+            }
+        }
+
+        private void DrawMountainBounceFace(float ts)
+        {
+            foreach (var s in _level.Sectors)
+            {
+                float yMin = s.TopTileY;
+                float yMax = yMin + s.HeightTiles;
+                if (s.ModuleId.Equals("Mountain0", StringComparison.OrdinalIgnoreCase))
+                {
+                    PlatformData? c1a = null, c1r = null;
+                    foreach (var p in _level.Platforms)
+                    {
+                        if (p.Y < yMin || p.Y >= yMax) continue;
+                        if (p.Tag == "C1_A") c1a = p;
+                        else if (p.Tag == "C1_R") c1r = p;
+                    }
+                    if (c1a is not null && c1r is not null)
+                    {
+                        float topY = c1r.Y * ts + 6f;
+                        float botY = c1a.Y * ts - 8f;
+                        if (botY > topY + 12f)
+                        {
+                            float face = 2f * ts;
+                            DrawRect(new Rect2(face - 7f, topY, 7f, botY - topY), new Color("405463"));
+                            DrawRect(new Rect2(face - 3f, topY, 3f, botY - topY), new Color("d8edf2"));
+                            for (float y = topY + 7f; y < botY - 3f; y += 14f)
+                                DrawLine(new Vector2(face - 8f, y + 3f), new Vector2(face - 2f, y), new Color("a9c7d2"), 2f);
+                        }
+                    }
                 }
             }
         }
@@ -389,7 +419,7 @@ public static partial class LevelBuilder
         {
             if (_tex.PlatformKits is not null)
             {
-                int rowIdx = surface == SurfaceKind.Slick
+                int rowIdx = surface == SurfaceKind.Slick && tag != "G"
                     ? 3
                     : theme switch
                     {
@@ -426,7 +456,7 @@ public static partial class LevelBuilder
                 DrawRect(rect, new Color("4a5568"), true);
             }
 
-            if (surface == SurfaceKind.Slick)
+            if (surface == SurfaceKind.Slick && tag != "G")
             {
                 DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("e0fbfc"), 2.0f);
             }
@@ -437,12 +467,29 @@ public static partial class LevelBuilder
             }
             else if (tag == "P1_AMBUSH")
             {
+                // Forked amber wood at the outer tip of J; keep the landing surface visible.
+                var root = new Vector2(rect.End.X - 20f, rect.Position.Y + 7f);
+                var joint = root + new Vector2(9f, -5f);
+                var tip = root + new Vector2(18f, -11f);
+                DrawLine(root, tip, new Color("5b351f"), 5f);
+                DrawLine(root, tip, new Color("efaa52"), 2f);
+                DrawLine(joint, joint + new Vector2(2f, -8f), new Color("e9bd79"), 3f);
+            }
+            else if (tag == "P2_AMBUSH")
+            {
                 DrawRect(new Rect2(rect.End.X - 6f, rect.Position.Y - 2f, 6f, 3f), new Color("ff9f1c"), true);
             }
             else if (tag == "G")
             {
+                DrawRect(rect, new Color("ffd166") with { A = 0.22f }, true);
                 DrawLine(rect.Position, new Vector2(rect.End.X, rect.Position.Y), new Color("ffd166"), 2.4f);
                 DrawRect(new Rect2(rect.Position.X, rect.End.Y - 3f, rect.Size.X, 3f), new Color("f4a261"), true);
+            }
+            else if (tag == "G_HIGH_L" || tag == "G_HIGH_R")
+            {
+                DrawLine(rect.Position + new Vector2(2f, 0f), new Vector2(rect.End.X - 2f, rect.Position.Y), new Color("f4a261"), 1.8f);
+                float tipX = tag == "G_HIGH_L" ? rect.End.X - 5f : rect.Position.X + 3f;
+                DrawRect(new Rect2(tipX, rect.Position.Y + 2f, 2f, 4f), new Color("ffd166"), true);
             }
             else if (isRecoveryF)
             {
@@ -652,8 +699,16 @@ public static partial class LevelBuilder
         private readonly bool _versus;
         private readonly Texture2D? _elixir;
         private float _clock;
+        private float _openAnim;
+        private bool _won;
+        private bool _sequenceDriven;
+        private bool _hideElixirInChest;
+        private Vector2? _elixirWorldOverride;
         private Color _stateColor = new("ffd166");
         private bool _contested;
+
+        public Vector2 ChestAnchorWorld => new(_rect.Position.X + _rect.Size.X * 0.5f, _rect.End.Y - 2f);
+        public Vector2 CenterWorld => _rect.GetCenter();
 
         public GoalLayer(LevelData level, bool versus, Texture2D? elixir)
         {
@@ -668,19 +723,43 @@ public static partial class LevelBuilder
         {
             _clock += dt;
             _contested = s.Contested;
-            _stateColor = s.Contested ? new Color("ff595e") : new Color("ffd166");
-            if (!s.Contested)
+            _won = s.Outcome == OutcomeKind.Win;
+            if (!_won)
             {
-                for (int i = 0; i < s.Players.Length; i++)
-                {
-                    if (s.Players[i].GoalTime > 0f)
-                    {
-                        _stateColor = PlayerView.Palette[i % PlayerView.Palette.Length];
-                        break;
-                    }
-                }
+                _sequenceDriven = false;
+                _hideElixirInChest = false;
+                _elixirWorldOverride = null;
+                _openAnim = 0f;
             }
+
+            if (_won && s.Winner >= 0)
+                _stateColor = PlayerView.Palette[s.Winner % PlayerView.Palette.Length];
+            else if (!s.Contested && s.GoalHolder >= 0)
+                _stateColor = PlayerView.Palette[s.GoalHolder % PlayerView.Palette.Length];
+            else if (s.Contested)
+                _stateColor = new Color("ff595e");
+            else
+                _stateColor = new Color("ffd166");
             QueueRedraw();
+        }
+
+        public void SetVictorySequence(float openProgress, Vector2? elixirWorldOverride, bool hideElixirInChest)
+        {
+            _sequenceDriven = true;
+            _won = true;
+            _openAnim = Mathf.Clamp(openProgress, 0f, 1f);
+            _elixirWorldOverride = elixirWorldOverride;
+            _hideElixirInChest = hideElixirInChest;
+            QueueRedraw();
+        }
+
+        public override void _Process(double delta)
+        {
+            if (_won && !_sequenceDriven && _openAnim < 1f)
+            {
+                _openAnim = Mathf.Min(1f, _openAnim + (float)delta * 1.8f);
+                QueueRedraw();
+            }
         }
 
         public override void _Draw()
@@ -689,16 +768,74 @@ public static partial class LevelBuilder
             DrawRect(_rect, _stateColor with { A = _versus ? (0.14f + 0.12f * pulse) : 0.12f }, true);
             DrawRect(_rect, _stateColor with { A = 0.85f }, false, 1.5f);
 
-            var center = new Vector2(_rect.Position.X + _rect.Size.X * 0.5f, _rect.End.Y - 18f + Mathf.Sin(_clock * 3f) * 2.5f);
-            if (_elixir is not null)
+            // Pixel-art Treasure Chest centered on pedestal G (keeps Elixir inside until OutcomeKind.Win).
+            float cx = _rect.Position.X + _rect.Size.X * 0.5f;
+            float baseBottom = _rect.End.Y - 2f;
+            float chestW = 24f;
+            float bodyH = 11f;
+            float lidH = 7f;
+            float chestLeft = cx - chestW * 0.5f;
+            float rattle = _contested ? Mathf.Sin(_clock * 28f) * 0.8f : 0f;
+
+            var outline = new Color("1b1410");
+            var woodDark = new Color("5c341d");
+            var woodMid = new Color("8b512e");
+            var gold = new Color("ffd166");
+            var goldDark = new Color("b88628");
+            var interior = new Color("1c120d");
+
+            // Chest base
+            var bodyRect = new Rect2(chestLeft + rattle, baseBottom - bodyH, chestW, bodyH);
+            DrawRect(new Rect2(bodyRect.Position - Vector2.One, bodyRect.Size + new Vector2(2f, 2f)), outline, true);
+            DrawRect(bodyRect, woodMid, true);
+            DrawRect(new Rect2(bodyRect.Position.X, bodyRect.End.Y - 3f, chestW, 3f), woodDark, true);
+            // Gold trim bands
+            DrawRect(new Rect2(bodyRect.Position.X + 2f, bodyRect.Position.Y, 2f, bodyH), goldDark, true);
+            DrawRect(new Rect2(bodyRect.End.X - 4f, bodyRect.Position.Y, 2f, bodyH), goldDark, true);
+            DrawRect(new Rect2(bodyRect.Position.X, bodyRect.Position.Y, chestW, 2f), gold, true);
+
+            // Interior opening & emerging Elixir on Win
+            if (_openAnim > 0.02f)
             {
-                DrawCircle(center, 14f, new Color(0.35f, 0.96f, 0.72f, 0.22f));
-                DrawTextureRect(_elixir, new Rect2(center - new Vector2(12f, 12f), new Vector2(24f, 24f)), false);
+                float openEase = 1f - Mathf.Pow(1f - _openAnim, 3f);
+                DrawRect(new Rect2(bodyRect.Position.X + 2f, bodyRect.Position.Y - 2f, chestW - 4f, 4f), interior, true);
+                DrawCircle(new Vector2(cx, bodyRect.Position.Y - 8f * openEase), 14f * openEase,
+                    new Color(0.35f, 0.96f, 0.72f, 0.28f * openEase));
+
+                if (!_hideElixirInChest)
+                {
+                    float lift = openEase * 17f + (_openAnim >= 0.99f ? Mathf.Sin(_clock * 3.5f) * 1.5f : 0f);
+                    var elixirCenter = _elixirWorldOverride is Vector2 worldPos
+                        ? ToLocal(worldPos)
+                        : new Vector2(cx, bodyRect.Position.Y - lift);
+                    if (_elixirWorldOverride is not null)
+                        DrawCircle(elixirCenter, 13f, new Color(0.35f, 0.96f, 0.72f, 0.34f));
+                    if (_elixir is not null)
+                    {
+                        DrawTextureRect(_elixir, new Rect2(elixirCenter - new Vector2(10f, 10f), new Vector2(20f, 20f)), false);
+                    }
+                    else
+                    {
+                        DrawRect(new Rect2(elixirCenter - new Vector2(4f, 6f), new Vector2(8f, 12f)), new Color(0.3f, 0.95f, 0.55f), true);
+                    }
+                }
             }
-            else
-            {
-                DrawRect(new Rect2(center - new Vector2(4, 6), new Vector2(8, 12)), new Color(0.3f, 0.95f, 0.55f), true);
-            }
+
+            // Chest lid (hinges upward as _openAnim -> 1)
+            float lidLift = _openAnim * 9f;
+            float lidHeightScale = Mathf.Lerp(1f, 0.55f, _openAnim);
+            float curLidH = lidH * lidHeightScale;
+            var lidRect = new Rect2(chestLeft + rattle, baseBottom - bodyH - curLidH - lidLift, chestW, curLidH);
+            DrawRect(new Rect2(lidRect.Position - Vector2.One, lidRect.Size + new Vector2(2f, 2f)), outline, true);
+            DrawRect(lidRect, woodMid, true);
+            DrawRect(new Rect2(lidRect.Position.X, lidRect.Position.Y, chestW, Mathf.Max(1.5f, curLidH * 0.3f)), woodDark, true);
+            DrawRect(new Rect2(lidRect.Position.X + 2f, lidRect.Position.Y, 2f, curLidH), gold, true);
+            DrawRect(new Rect2(lidRect.End.X - 4f, lidRect.Position.Y, 2f, curLidH), gold, true);
+
+            // Center clasp lock
+            float lockY = _openAnim > 0.1f ? lidRect.End.Y - 2f : bodyRect.Position.Y - 2f;
+            DrawRect(new Rect2(cx + rattle - 2.5f, lockY, 5f, 5f), gold, true);
+            DrawRect(new Rect2(cx + rattle - 1f, lockY + 1.5f, 2f, 2f), outline, true);
 
             if (_versus && ThemeDB.FallbackFont is not null)
                 DrawString(ThemeDB.FallbackFont, new Vector2(_rect.Position.X, _rect.Position.Y - 5f),

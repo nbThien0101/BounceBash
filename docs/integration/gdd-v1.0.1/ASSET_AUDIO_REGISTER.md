@@ -1,6 +1,6 @@
 # Asset, Shader & Audio Register — `integration/gdd-v1.0.1` (Revision 3)
 
-All assets reside under lowercase `res://assets/` (`43` PNGs, `25` WAVs, `1` GDShader + UID, `3` data/config files) with Godot `4.7.2` `.import` metadata generated via `--headless --import`.
+All assets reside under lowercase `res://assets/` (`43` PNGs, `25` WAVs, `10` BGM OGGs, `1` GDShader + UID, `3` data/config files).
 
 ## 1. Visual Assets (`assets/sprites/` & `assets/shaders/`) — 43 PNGs + 1 Shader
 Verified directly via PNG headers and `--mode=verify_godot` (`11/11` OPP atlases/BGs/props + `8/8` Male & Female sprites loaded):
@@ -22,8 +22,17 @@ Verified directly via PNG headers and `--mode=verify_godot` (`11/11` OPP atlases
 
 *(Note: Postponed `trap_spikes.png` and obsolete D-06/D-09 `icon_direction_lock_straight.png` remain excluded; CC0 claims reflect member `TV1_Forest_Assets_Deliverables.md` attribution and Open Pixel Project source notes.)*
 
-## 2. Audio Assets (`assets/audio/*.wav`) — 25/25 Verified
-All `25` files verified as `1 ch, 16-bit PCM, 22050 Hz` WAV:
-- **BGM (4):** `bgm_sector1_forest.wav`, `bgm_sector2_mountain.wav`, `bgm_sector3_temple.wav`, `bgm_temple_peak.wav` (`Music` bus, `Format16Bits` stereo/mono `LoopMode` guard ported from `a09b22b`).
+## 2. Audio assets
+
+The Music bus cycles `AudioStreamPlaylist` pools across 4 stereo Vorbis layers with a `160 px` (`±80 px` `MixHalfWidth`) crossfade transition zone across every sector seam (`AudioManager.SetMapMusic`):
+
+| Playback state | Godot playlist assets | Theme role |
+|---|---|---|
+| Menu & Forest Sector | `bgm_sector1_forest.ogg`, `bgm_forest_glade.ogg`, `bgm_forest_melody.ogg` | 3-track Forest cycle (`AudioStreamPlaylist`, `Shuffle = true`, `FadeTime = 0.35s`) |
+| Mountain Sector | `bgm_sector2_mountain.ogg`, `bgm_mountain_ascent.ogg`, `bgm_mountain_pass.ogg` | 3-track Mountain cycle (shuffled, fades in across Forest↔Mountain seam) |
+| Temple Ascent | `bgm_sector3_temple.ogg`, `bgm_temple_approach.ogg`, `bgm_temple_procession.ogg` | 3-track Temple cycle (shuffled, fades in across Mountain/Forest→Temple seam) |
+| Temple Goal Pressure | `bgm_temple_peak.ogg` | GoalZone hold / contested summit climax |
+
+The four original same-name WAVs remain fallbacks. The other WAV assets are:
 - **SFX (17):** `sfx_{charge,jump,bounce,fall,land,collision,respawn,victory,item,recovery,lock,trap_warn,trap_break,trap_restore,goal_tick,contested,goal_reset}.wav` (`SFX` bus, per-event cooldowns & impact thresholds via `CoreEvent`).
 - **Voice (4):** `voice_{male,female}_{jump,oof}.wav` (`Voice` bus, 3-channel polyphony cap, bot attenuation).

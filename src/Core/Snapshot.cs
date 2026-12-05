@@ -39,6 +39,7 @@ public sealed record MatchSnapshot(
     sbyte Winner,
     OutcomeReason Reason,
     bool Contested,
+    sbyte GoalHolder,
     byte CurrentSector,
     PlayerSnapshot[] Players,
     TrapSnapshot[] Traps,
@@ -55,6 +56,7 @@ public sealed record MatchSnapshot(
         w.Write(Winner);
         w.Write((byte)Reason);
         w.Write(Contested);
+        w.Write(GoalHolder);
         w.Write(CurrentSector);
         w.Write((byte)Players.Length);
         foreach (var p in Players)
@@ -110,6 +112,7 @@ public sealed record MatchSnapshot(
         sbyte winner = r.ReadSByte();
         var reason = (OutcomeReason)r.ReadByte();
         bool contested = r.ReadBoolean();
+        sbyte goalHolder = r.ReadSByte();
         byte sector = r.ReadByte();
         int n = r.ReadByte();
         if (n > 4) throw new InvalidDataException("Too many players in snapshot.");
@@ -152,7 +155,7 @@ public sealed record MatchSnapshot(
         for (int i = 0; i < itn; i++)
             items[i] = new ItemSnapshot(r.ReadInt32(), r.ReadSingle(), r.ReadSingle(), (ItemEffectType)r.ReadByte());
 
-        return new MatchSnapshot(tick, top, outcome, winner, reason, contested, sector, ps, traps, items);
+        return new MatchSnapshot(tick, top, outcome, winner, reason, contested, goalHolder, sector, ps, traps, items);
     }
 
     /// <summary>Serialize a batch of semantic events tagged with authoritative tick id for reliable deduplicated LAN delivery.</summary>

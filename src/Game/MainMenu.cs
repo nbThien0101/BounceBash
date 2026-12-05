@@ -18,6 +18,7 @@ public partial class MainMenu : Control
 {
     public event Action? SoloPressed;
     public event Action<int>? PvePressed;
+    public event Action<int>? Local2PPressed;
     public event Action? TempleQaPressed;
     public event Action? HostPressed;
     public event Action? ResetRoomPressed;
@@ -28,28 +29,42 @@ public partial class MainMenu : Control
     private GameSettings _settings = null!;
     private string _message = "";
     private int _port;
+    private Tuning _tuning = Tuning.GddPreset();
+    private bool _enableAttractBackdrop = true;
 
     private Control _panelMain = null!, _panelSingle = null!, _panelMulti = null!, _panelLobby = null!, _panelJoin = null!, _panelSettings = null!;
     private readonly Label[] _slotLabels = new Label[4];
     private readonly Label[] _slotBadges = new Label[4];
     private Label _lobbyInfo = null!, _joinError = null!, _mainMsg = null!;
     private Button _btnAddBot = null!, _btnRemoveBot = null!, _btnStart = null!, _btnCombo = null!, _btnReset = null!;
-    private SpinBox _bots = null!;
+    private Button _btnSingleBotDiff = null!, _btnMultiBotDiff = null!, _btnLobbyBotDiff = null!;
+    private SpinBox _bots = null!, _local2pBots = null!;
     private LineEdit _ipInput = null!, _portInput = null!;
     private ColorRect _brightnessOverlay = null!;
 
-    public void Setup(NetSession net, GameSettings settings, string message, int port)
+    public void Setup(NetSession net, GameSettings settings, string message, int port, Tuning? tuning = null, bool enableAttractBackdrop = true)
     {
         _net = net;
         _settings = settings;
         _message = message;
         _port = port;
+        _tuning = tuning ?? Tuning.GddPreset();
+        _enableAttractBackdrop = enableAttractBackdrop;
     }
 
     public override void _Ready()
     {
         Size = new Vector2(640f, 360f);
-        AddChild(new MenuBackdropCanvas { Size = new Vector2(640f, 360f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        if (_enableAttractBackdrop)
+        {
+            var attract = new MenuAttractBackdrop { Name = "MenuAttractBackdrop" };
+            attract.Setup(_tuning);
+            AddChild(attract);
+        }
+        else
+        {
+            AddChild(new MenuBackdropCanvas { Size = new Vector2(640f, 360f), MouseFilter = Control.MouseFilterEnum.Ignore });
+        }
 
         var title = new Label { Text = "BOUNCE BASH", Position = new Vector2(42f, 34f), Modulate = new Color("ffd166") };
         title.AddThemeFontSizeOverride("font_size", 22);
@@ -99,6 +114,7 @@ public partial class MainMenu : Control
 
         _net.LobbyChanged += RefreshLobby;
         _net.Failed += OnNetFailed;
+        RefreshLocalBotDifficultyButtons();
         ShowPanel(_panelMain);
     }
 
@@ -162,7 +178,7 @@ public partial class MainMenu : Control
             _settings.Audio?.PlayUiCue();
             ShowPanel(_panelSingle);
         };
-        MakeBtn(p, "NHIỀU NGƯỜI\nPhòng LAN (2–4 người + Bot Fill)", new(42f, 148f), new(320f, 44f), false, 8).Pressed += () =>
+        MakeBtn(p, "NHIỀU NGƯỜI\n2 người 1 máy · Phòng LAN (2–4 người)", new(42f, 148f), new(320f, 44f), false, 8).Pressed += () =>
         {
             _settings.Audio?.PlayUiCue();
             ShowPanel(_panelMulti);
@@ -198,6 +214,8 @@ public partial class MainMenu : Control
         _bots = new SpinBox { MinValue = 1, MaxValue = 3, Value = 1, Prefix = "Bot:", Position = new(316f, 160f), Size = new(76f, 30f) };
         _bots.GetLineEdit().AddThemeFontSizeOverride("font_size", 10);
         p.AddChild(_bots);
+        _btnSingleBotDiff = MakeBtn(p, "ĐỘ KHÓ: TRUNG BÌNH", new(400f, 160f), new(176f, 30f), false, 8);
+        _btnSingleBotDiff.Pressed += CycleLocalBotDifficulty;
 
         MakeBtn(p, "[QA] ĐỀN0 & GOALZONE (3 NHÂN VẬT)\nThử ngay Đỉnh Đền: GoalZone 10s, Bệ sập T, Bề mặt trơn L", new(42f, 208f), new(348f, 44f), false, 8).Pressed += () => TempleQaPressed?.Invoke();
         MakeBtn(p, "← QUAY LẠI MENU CHÍNH", new(42f, 294f), new(204f, 32f), false, 8).Pressed += () => ShowPanel(_panelMain);
@@ -205,16 +223,23 @@ public partial class MainMenu : Control
 
     private void BuildMultiPanel(Control p)
     {
-        AddBadge(p, "02 / NHIỀU NGƯỜI (LAN)");
+        AddBadge(p, "02 / NHIỀU NGƯỜI");
 
-        MakeBtn(p, $"TẠO PHÒNG LAN (CỔNG {_port})\nChủ phòng (P1) · Hỗ trợ Bot Fill tới 4 slot", new(42f, 114f), new(348f, 48f), true, 8).Pressed += () => HostPressed?.Invoke();
-        MakeBtn(p, "VÀO PHÒNG LAN\nNhập địa chỉ IP mạng nội bộ của Chủ phòng", new(42f, 174f), new(348f, 48f), false, 8).Pressed += () =>
+        MakeBtn(p, "2 NGƯỜI 1 MÁY (OFFLINE)\nP1: A/D+W/Space · P2: ←/→+↑", new(42f, 92f), new(268f, 48f), true, 8).Pressed += () => Local2PPressed?.Invoke((int)_local2pBots.Value);
+        _local2pBots = new SpinBox { MinValue = 0, MaxValue = 2, Value = 0, Prefix = "Bot:", Position = new(316f, 101f), Size = new(76f, 30f) };
+        _local2pBots.GetLineEdit().AddThemeFontSizeOverride("font_size", 10);
+        p.AddChild(_local2pBots);
+        _btnMultiBotDiff = MakeBtn(p, "ĐỘ KHÓ: TRUNG BÌNH", new(400f, 101f), new(176f, 30f), false, 8);
+        _btnMultiBotDiff.Pressed += CycleLocalBotDifficulty;
+
+        MakeBtn(p, $"TẠO PHÒNG LAN (CỔNG {_port})\nChủ phòng (P1) · Hỗ trợ Bot Fill tới 4 slot", new(42f, 150f), new(350f, 48f), true, 8).Pressed += () => HostPressed?.Invoke();
+        MakeBtn(p, "VÀO PHÒNG LAN\nNhập địa chỉ IP mạng nội bộ của Chủ phòng", new(42f, 208f), new(350f, 48f), false, 8).Pressed += () =>
         {
             _ipInput.Text = ""; // Clear any IP so user sees format placeholder cleanly (v0.1)
             _joinError.Visible = false;
             ShowPanel(_panelJoin);
         };
-        MakeBtn(p, "← QUAY LẠI MENU CHÍNH", new(42f, 260f), new(204f, 32f), false, 8).Pressed += () => ShowPanel(_panelMain);
+        MakeBtn(p, "← QUAY LẠI MENU CHÍNH", new(42f, 294f), new(204f, 32f), false, 8).Pressed += () => ShowPanel(_panelMain);
     }
 
     private void BuildLobbyPanel(Control p)
@@ -269,7 +294,17 @@ public partial class MainMenu : Control
             _net.SetCombination(next);
         };
 
-        _btnStart = MakeBtn(p, "BẮT ĐẦU VÁN ĐẤU", new(390f, 248f), new(212f, 40f), true, 9);
+        _btnLobbyBotDiff = MakeBtn(p, "ĐỘ KHÓ BOT: TRUNG BÌNH", new(390f, 246f), new(212f, 28f), false, 8);
+        _btnLobbyBotDiff.Pressed += () =>
+        {
+            if (!_net.IsHost) return;
+            var next = NextBotDifficulty(_net.LobbyBotDifficulty);
+            _settings.SelectedBotDifficulty = next;
+            RefreshLocalBotDifficultyButtons();
+            _net.SetBotDifficulty(next);
+        };
+
+        _btnStart = MakeBtn(p, "BẮT ĐẦU VÁN ĐẤU", new(390f, 282f), new(212f, 40f), true, 9);
         _btnStart.Pressed += () => _net.StartMatch(System.Environment.TickCount & 0x7FFFFFFF);
 
         MakeBtn(p, "← RỜI PHÒNG", new(38f, 294f), new(166f, 28f), false, 8).Pressed += () => LeavePressed?.Invoke();
@@ -418,15 +453,46 @@ public partial class MainMenu : Control
         };
         _btnCombo.Disabled = !host;
 
+        _btnLobbyBotDiff.Text = $"ĐỘ KHÓ BOT: {BotDifficultyLabel(_net.LobbyBotDifficulty)}";
+        _btnLobbyBotDiff.Disabled = !host;
+
         _lobbyInfo.Text = host
-            ? $"IP LAN: {NetSession.GetLocalIpsText()}\nCổng: {_net.ActivePort}\nLuật: Giữ Đích 10s (D-01)\nSĩ số: {_net.Slots.Count}/4 (Bot: {bots})\nCần 2–4 slot để bắt đầu."
-            : $"Đã kết nối tới phòng LAN\nSĩ số hiện tại: {_net.Slots.Count}/4\nĐang chờ Chủ phòng bắt đầu...";
+            ? $"IP LAN: {NetSession.GetLocalIpsText()}\nCổng: {_net.ActivePort}\nLuật: Giữ Đích 10s (D-01)\nSĩ số: {_net.Slots.Count}/4 (Bot: {bots})\nĐộ khó Bot: {BotDifficultyLabel(_net.LobbyBotDifficulty)}"
+            : $"Đã kết nối tới phòng LAN\nSĩ số: {_net.Slots.Count}/4 · Bot: {BotDifficultyLabel(_net.LobbyBotDifficulty)}\nĐang chờ Chủ phòng bắt đầu...";
 
         _btnAddBot.Visible = _btnRemoveBot.Visible = _btnStart.Visible = _btnReset.Visible = host;
         _btnAddBot.Disabled = _net.Slots.Count >= NetSession.MaxPlayers;
         _btnRemoveBot.Disabled = bots == 0;
         _btnStart.Disabled = _net.Slots.Count < 2;
     }
+
+    private void CycleLocalBotDifficulty()
+    {
+        _settings.Audio?.PlayUiCue();
+        _settings.SelectedBotDifficulty = NextBotDifficulty(_settings.SelectedBotDifficulty);
+        RefreshLocalBotDifficultyButtons();
+    }
+
+    private void RefreshLocalBotDifficultyButtons()
+    {
+        string text = $"ĐỘ KHÓ: {BotDifficultyLabel(_settings.SelectedBotDifficulty)}";
+        if (_btnSingleBotDiff is not null) _btnSingleBotDiff.Text = text;
+        if (_btnMultiBotDiff is not null) _btnMultiBotDiff.Text = text;
+    }
+
+    private static BotDifficulty NextBotDifficulty(BotDifficulty d) => d switch
+    {
+        BotDifficulty.Easy => BotDifficulty.Medium,
+        BotDifficulty.Medium => BotDifficulty.Hard,
+        _ => BotDifficulty.Easy,
+    };
+
+    private static string BotDifficultyLabel(BotDifficulty d) => d switch
+    {
+        BotDifficulty.Easy => "DỄ",
+        BotDifficulty.Hard => "KHÓ",
+        _ => "TRUNG BÌNH",
+    };
 
     private static void AddSlider(Control p, string label, float y, float init, out Label valLbl, Action<float> onChanged)
     {

@@ -161,4 +161,63 @@ public class MatchTests
         Assert.Equal(snap.CameraTop, back.CameraTop);
         Assert.Equal(snap.Players, back.Players);
     }
+
+    [Fact]
+    public void CrossingIntoNewThemeSector_GrantsOneLifeOncePerSector_OnlyWhenGroundedAndAlive()
+    {
+        var level = ModuleCatalog.BuildTower(MapCombination.CombinationA, 2026, out _);
+        var roster = new[] { new PlayerSlot("P1", false), new PlayerSlot("P2", false), new PlayerSlot("P3", false) };
+        var m = new Core.Match(level, Tuning.GddPreset(), MatchMode.Versus, roster, 360f);
+        var inputs = new[] { InputFrame.None, InputFrame.None, InputFrame.None };
+
+        // Start in Sector 0 (Forest0) with 3 lives each; eliminate P2 (match continues with P1 & P3 active)
+        Assert.Equal(3, m.Players[0].Lives.Current);
+        m.Eliminate(1);
+        Assert.False(m.IsOver);
+        Assert.Equal(0, m.Players[1].Lives.Current);
+
+        // Keep P3 in-band on Forest0 EXIT (y=2632) while testing Sector 1 so match stays live
+        m.Players[2].Body.Respawn(new Vector2(176f, 2631.5f));
+
+        // Move P1 airborne above Sector 1 E (y=2536, 6 px above E top=2542): must NOT grant life mid-air
+        m.Players[0].Body.Respawn(new Vector2(320f, 2536f));
+        m.Tick(inputs, Dt);
+        Assert.False(m.Players[0].Body.Grounded);
+        Assert.Equal(3, m.Players[0].Lives.Current);
+
+        // Land P1 on Mountain1 Entry E (sectorBottom=2560, E top=2542): grants +1 life -> 4 and emits ThemeLifeGranted
+        bool grantedSec1 = false;
+        m.Players[0].Body.Respawn(new Vector2(320f, 2541.5f));
+        for (int i = 0; i < 4; i++)
+        {
+            m.Tick(inputs, Dt);
+            foreach (var ev in m.EventsThisTick)
+                if (ev.Kind == CoreEventKind.ThemeLifeGranted && ev.PlayerIndex == 0 && ev.Value == 1) grantedSec1 = true;
+        }
+        Assert.True(m.Players[0].Body.Grounded);
+        Assert.True(grantedSec1);
+        Assert.Equal(4, m.Players[0].Lives.Current);
+        Assert.Equal(0, m.Players[1].Lives.Current);
+        Assert.False(m.Players[0].Lives.TryRecover()); // Recovery still capped by MaxHp (no over-heal hoarding)
+
+        // Drop back to Forest0 EXIT (y=2632, within camera band) then return to Mountain1 E -> must stay 4 lives (no double-grant)
+        m.Players[0].Body.Respawn(new Vector2(140f, 2631.5f));
+        for (int i = 0; i < 4; i++) m.Tick(inputs, Dt);
+        m.Players[0].Body.Respawn(new Vector2(320f, 2541.5f));
+        for (int i = 0; i < 4; i++) m.Tick(inputs, Dt);
+        Assert.Equal(4, m.Players[0].Lives.Current);
+
+        // Advance both active contenders (P1 & P3) to Temple0 Entry E (sectorBottom=1280, E top=1262): grants P1 +1 life -> 5
+        m.Players[2].Body.Respawn(new Vector2(360f, 1261.5f));
+        bool grantedSec2 = false;
+        m.Players[0].Body.Respawn(new Vector2(320f, 1261.5f));
+        for (int i = 0; i < 4; i++)
+        {
+            m.Tick(inputs, Dt);
+            foreach (var ev in m.EventsThisTick)
+                if (ev.Kind == CoreEventKind.ThemeLifeGranted && ev.PlayerIndex == 0 && ev.Value == 2) grantedSec2 = true;
+        }
+        Assert.True(grantedSec2, $"isOver={m.IsOver} outcome={m.Outcome} reason={m.Reason} p1Status={m.Players[0].Status} grounded={m.Players[0].Body.Grounded} y={m.Players[0].Body.Position.Y} lives={m.Players[0].Lives.Current}");
+        Assert.Equal(5, m.Players[0].Lives.Current);
+    }
 }

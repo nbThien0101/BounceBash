@@ -80,6 +80,7 @@ public sealed class MatchPlayer
 
     /// <summary>Lives.</summary>
     public Lives Lives { get; }
+    internal int HighestRewardedSector { get; set; }
 
     /// <summary>Life-cycle status.</summary>
     public PlayerStatus Status { get; internal set; }
@@ -329,6 +330,21 @@ public sealed class Match
             trap.Tick(dt, Terrain, _t, Players, Emit);
 
         ResolvePlayerContacts(dt);
+        foreach (var p in Players)
+        {
+            if (p.Status != PlayerStatus.Active || !p.Body.Grounded) continue;
+            foreach (var sector in Level.Sectors)
+            {
+                if (sector.SectorIndex <= p.HighestRewardedSector) continue;
+                float top = sector.TopTileY * Level.TileSize;
+                float bottom = (sector.TopTileY + sector.HeightTiles) * Level.TileSize;
+                if (p.Body.Position.Y < top || p.Body.Position.Y >= bottom) continue;
+                p.HighestRewardedSector = sector.SectorIndex;
+                p.Lives.GrantThemeLife();
+                Emit(new CoreEvent(CoreEventKind.ThemeLifeGranted, (sbyte)p.Index, Value: sector.SectorIndex));
+                break;
+            }
+        }
         Camera.Tick(dt, LeaderFeetY());
 
         Items.Tick(dt, Mode, Camera.Band, Players, Emit);
@@ -603,6 +619,6 @@ public sealed class Match
         for (int i = 0; i < items.Count; i++)
             it[i] = new ItemSnapshot(items[i].Id, items[i].X, items[i].Y, items[i].Type);
 
-        return new MatchSnapshot(TickCount, Camera.Top, Outcome, (sbyte)WinnerIndex, Reason, GoalZone.Contested, CurrentSectorIndex(), ps, tr, it);
+        return new MatchSnapshot(TickCount, Camera.Top, Outcome, (sbyte)WinnerIndex, Reason, GoalZone.Contested, (sbyte)GoalZone.HolderIndex, CurrentSectorIndex(), ps, tr, it);
     }
 }

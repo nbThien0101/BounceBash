@@ -50,4 +50,5 @@ public sealed class GameSettings
     public bool ShowTrajectoryPreview { get; set; } = true;
     public CharacterGender LocalGender { get; set; } = CharacterGender.Male;
     public MapCombination SelectedCombination { get; set; } = MapCombination.Random;
+    public BotDifficulty SelectedBotDifficulty { get; set; } = BotDifficulty.Medium;
 }

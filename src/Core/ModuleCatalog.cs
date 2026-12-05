@@ -51,7 +51,7 @@ public static class ModuleCatalog
             // Starting Camp E sits at top = 3840 - 24 = 3816 px (row 238.5), four players spaced 40 px centered at 320 px
             Spawn = new TilePoint { X = 16.25f, Y = FullHeightTiles - 1.5f },
             SpawnSpacing = 2.5f,
-            Goal = new TileRect { X = 15, Y = 6, W = 10, H = 3 },
+            Goal = new TileRect { X = 18, Y = 7, W = 4, H = 3 },
         };
 
         // Top to bottom tile offsets: Sector 2 (Temple) @ y=0..80, Sector 1 @ y=80..160, Sector 0 @ y=160..240
@@ -84,7 +84,7 @@ public static class ModuleCatalog
             Spawn = new TilePoint { X = 17f, Y = entryTopTiles },
             SpawnSpacing = 2f,
             Goal = moduleId == "Temple0"
-                ? new TileRect { X = 15, Y = 6, W = 10, H = 3 }
+                ? new TileRect { X = 18, Y = 7, W = 4, H = 3 }
                 : new TileRect { X = 6, Y = 2, W = 18, H = 5 },
         };
 
@@ -324,7 +324,7 @@ public static class ModuleCatalog
         AddItem(level, by, 4.5f, 65.5f, ItemEffectType.DirectionLock, tag: "B0_LOCK");
         AddBlock(level, by, 18, 67, 9, 1, "S", tag: "S2");
         AddBlock(level, by, 29, 70, 7, 1, "F", tag: "F1");
-        AddBlock(level, by, 35, 61, 2, 9, "W", respawn: false, tag: "W1");
+        AddBlock(level, by, 36, 61, 2, 9, "W", respawn: false, tag: "W1");
         AddBlock(level, by, 6, 63, 8, 1, "S", tag: "S2_ALT");
 
         // Chunk 2 (Challenge 1 40..60): PDF Page 2 "Ngã rẽ dưới tán cây" (E -> S -> R -> X vs E -> B -> I -> R -> X, F -> E)
@@ -337,7 +337,7 @@ public static class ModuleCatalog
         AddBlock(level, by, 4, 26, 8, 1, "S", tag: "S6");
         AddBlock(level, by, 28, 27, 7, 1, "S", respawn: false, tag: "B2_ITEM");
         AddItem(level, by, 31.5f, 25.5f, ItemEffectType.Recovery, tag: "B2_REC");
-        AddBlock(level, by, 35, 16, 2, 10, "W", respawn: false, tag: "W2");
+        AddBlock(level, by, 36, 16, 2, 10, "W", respawn: false, tag: "W2");
         AddBlock(level, by, 16, 21, 9, 1, "S", tag: "S7");
 
         // Chunk 0 (Exit 0..20): off-route left item branch B3 + unified off-center LEFT top step (centerX=176, w=120, y=-1208 -> 72 px below seam)
@@ -374,12 +374,13 @@ public static class ModuleCatalog
         AddBlock(level, by, 12, 25, 6, 1, "S", tag: "S6_L");
         AddBlock(level, by, 16, 29, 7, 1, "F", tag: "F3");
         AddBlock(level, by, 28, 24, 6, 1, "S", tag: "P2_AMBUSH");
-        AddBlock(level, by, 35, 22, 2, 11, "W", respawn: false, tag: "W1");
+        AddBlock(level, by, 36, 22, 2, 11, "W", respawn: false, tag: "W1");
         AddBlock(level, by, 33, 18, 5, 1, "S", respawn: false, tag: "B4_ITEM");
         AddItem(level, by, 35.5f, 16.5f, ItemEffectType.Recovery, tag: "B4_REC");
         AddBlock(level, by, 16, 19, 8, 1, "R", tag: "R3");
 
-        // Exit (0..20): unified off-center RIGHT top step (centerX=472, w=112, y=-1208) launching onto Temple Gate
+        // Exit (0..20): unified off-center RIGHT top step (centerX=472, w=112, y=-1208) + left bypass S7_ALT_L
+        AddBlock(level, by, 6, 13.5f, 6, 1, "S", tag: "S7_ALT_L");
         AddBlock(level, by, 27, 14, 7, 1, "S", tag: "S7");
         AddBlock(level, by, 18, 9.5f, 7, 1, "S", tag: "S8");
         AddPxBlock(level, sectorBottomPx, 472f, -1208f, 112f, 16f, "S", tag: "EXIT");
@@ -414,7 +415,8 @@ public static class ModuleCatalog
         AddItem(level, by, 7.75f, 17.5f, ItemEffectType.KineticNullifier, randomPool: true, tag: "M0_I6");
         AddBlock(level, by, 27, 19, 5.5f, 1, "S", tag: "S6_R");
 
-        // Exit (0..20): unified off-center LEFT top step (centerX=168, w=116, y=-1208)
+        // Exit (0..20): unified off-center LEFT top step (centerX=168, w=116, y=-1208) + left bypass S7_ALT_L
+        AddBlock(level, by, 6, 13, 5.5f, 1, "S", tag: "S7_ALT_L");
         AddBlock(level, by, 16, 14, 6, 1, "S", tag: "S7");
         AddBlock(level, by, 29, 13, 5, 1, "S", tag: "S7_ALT_R");
         AddItem(level, by, 31.5f, 11.5f, ItemEffectType.Recovery, randomPool: true, tag: "M0_I7");
@@ -457,8 +459,9 @@ public static class ModuleCatalog
         AddBlock(level, by, 28, 20, 4.5f, 1, "S", tag: "S6_DEC_R");
         AddItem(level, by, 30.25f, 18.5f, ItemEffectType.DirectionLock, randomPool: true, tag: "M1_I8");
 
-        // Exit (0..20): unified off-center LEFT top step (centerX=168, w=112, y=-1208) launching onto Temple Portal
+        // Exit (0..20): unified off-center LEFT top step (centerX=168, w=112, y=-1208) + F3 beneath L4
         AddBlock(level, by, 5, 15, 4.5f, 1, "S", tag: "S6_L");
+        AddBlock(level, by, 14, 15.5f, 6, 1, "F", tag: "F3");
         AddBlock(level, by, 24, 14, 5, 1, "S", tag: "S6_R");
         AddBlock(level, by, 16, 10, 5, 1, "S", SurfaceKind.Slick, tag: "L4");
         AddItem(level, by, 18.5f, 8.5f, ItemEffectType.Recovery, randomPool: true, tag: "M1_I9");
@@ -477,62 +480,59 @@ public static class ModuleCatalog
         AddBlock(level, by, 28, 72, 7, 1, "S", tag: "S1_R");
         AddBlock(level, by, 2, 66, 4, 1, "S", respawn: false, tag: "I_L");
         AddItem(level, by, 4f, 64.5f, ItemEffectType.DirectionLock, tag: "T_LOCK_L");
+        AddBlock(level, by, 34, 66, 4, 1, "S", respawn: false, tag: "I_R1");
+        AddItem(level, by, 36f, 64.5f, ItemEffectType.KineticNullifier, tag: "T_NULL_R1");
         AddBlock(level, by, 19, 63, 2, 8, "W", respawn: false, tag: "W_MID");
         AddBlock(level, by, 10, 66, 6, 1, "S", tag: "S2_L");
         AddBlock(level, by, 24, 66, 6, 1, "S", tag: "S2_R");
         AddBlock(level, by, 15, 61, 10, 1, "R", tag: "R");
-        AddItem(level, by, 20f, 59.5f, ItemEffectType.KineticNullifier, tag: "T_NULL_R1");
 
-        // Challenge 1 (40..60): Symmetric Sanctuary wings with optional inner collapsing traps T1_L / T1_R
+        // Challenge 1 (40..60): Symmetric Sanctuary wings + F_C1 under choke + off-route I_L2
+        AddBlock(level, by, 17, 57, 6, 1, "F", tag: "F_C1");
         AddBlock(level, by, 10, 55, 5, 1, "S", tag: "S2B_L");
         AddBlock(level, by, 25, 55, 5, 1, "S", tag: "S2B_R");
         AddBlock(level, by, 19, 44, 2, 10, "W", respawn: false, tag: "W_MID2");
         AddPxBlock(level, sectorBottomPx, 248f, -464f, 48f, 14f, "T", respawn: false, tag: "T1_L");
         AddPxBlock(level, sectorBottomPx, 392f, -464f, 48f, 14f, "T", respawn: false, tag: "T1_R");
+        AddBlock(level, by, 2, 44, 4, 1, "S", respawn: false, tag: "I_L2");
+        AddItem(level, by, 4f, 42.5f, ItemEffectType.Recovery, tag: "T_REC_R2");
         AddBlock(level, by, 4, 49, 5, 1, "S", tag: "S2C_L");
         AddBlock(level, by, 31, 49, 5, 1, "S", tag: "S2C_R");
         AddBlock(level, by, 14, 43, 12, 1, "R", tag: "R");
-        AddItem(level, by, 20f, 41.5f, ItemEffectType.Recovery, tag: "T_REC_R2");
 
-        // Challenge 2 (20..40): Precision temple ascent leading into Roof Cap Summit
+        // Challenge 2 (20..40): Precision temple ascent + F_C2 under choke + off-route I_R3
         AddBlock(level, by, 5, 37, 7, 1, "S", tag: "S2D_L");
         AddBlock(level, by, 28, 37, 7, 1, "S", tag: "S2D_R");
+        AddBlock(level, by, 17, 34, 6, 1, "F", tag: "F_C2");
         AddBlock(level, by, 2, 23, 2, 12, "W", respawn: false, tag: "W_MID3_L");
         AddBlock(level, by, 36, 23, 2, 12, "W", respawn: false, tag: "W_MID3_R");
         AddBlock(level, by, 7, 31, 6, 1, "S", tag: "S2E_L");
         AddBlock(level, by, 27, 31, 6, 1, "S", tag: "S2E_R");
+        AddBlock(level, by, 32, 26, 4, 1, "S", respawn: false, tag: "I_R3");
+        AddItem(level, by, 34f, 24.5f, ItemEffectType.KineticNullifier, tag: "T_NULL_R3");
         AddBlock(level, by, 15, 25, 10, 1, "R", tag: "R");
-        AddItem(level, by, 20f, 23.5f, ItemEffectType.KineticNullifier, tag: "T_NULL_R3");
 
-        // Exit / Upper Summit Arena (0..22.5 tiles = 360px Roof Cap frame):
-        // F_L & F_R at Y=19 (56 px above 360px frame bottom >= 48 px safe margin)
-        AddBlock(level, by, 4, 19, 7, 1, "F", tag: "F_L");
-        AddBlock(level, by, 29, 19, 7, 1, "F", tag: "F_R");
-        AddItem(level, by, 33f, 17.5f, ItemEffectType.Recovery, tag: "T_REC_SUMMIT");
+        // Exit / Upper Summit Arena (4-tier layout matching summit sketch):
+        // Flanking upper bounce walls W_L & W_R extended to top of Temple (open ceiling)
+        AddBlock(level, by, 2, 0, 2, 15, "W", respawn: false, tag: "W_L");
+        AddBlock(level, by, 36, 0, 2, 15, "W", respawn: false, tag: "W_R");
 
-        // Flanking upper bounce walls W_L & W_R
-        AddBlock(level, by, 2, 4, 2, 11, "W", respawn: false, tag: "W_L");
-        AddBlock(level, by, 36, 4, 2, 11, "W", respawn: false, tag: "W_R");
+        // Tier 1 (bottom, y=304 px): 3 normal/recovery Grey platforms (left, center, right)
+        AddBlock(level, by, 4.0f, 19f, 5.5f, 1f, "F", tag: "F_L");
+        AddBlock(level, by, 16.0f, 19f, 8.0f, 1f, "S", tag: "S3_C");
+        AddBlock(level, by, 30.5f, 19f, 5.5f, 1f, "F", tag: "F_R");
+        AddItem(level, by, 33.5f, 17.5f, ItemEffectType.Recovery, tag: "T_REC_SUMMIT");
 
-        // Return climb steps S3_L & S3_R
-        AddBlock(level, by, 13, 16, 5, 1, "S", tag: "S3_L");
-        AddBlock(level, by, 22, 16, 5, 1, "S", tag: "S3_R");
+        // Tier 2 (lower-mid, y=216 px): 2 Blue Slick platforms flanking under GoalZone
+        AddBlock(level, by, 10.0f, 13.5f, 5.5f, 1f, "S", SurfaceKind.Slick, tag: "S4_L");
+        AddBlock(level, by, 24.5f, 13.5f, 5.5f, 1f, "S", SurfaceKind.Slick, tag: "S4_R");
 
-        // Temple Trap T (44x14 px OPP cracked slab) on outer-left fast flank
-        AddPxBlock(level, sectorBottomPx, 56f, -1040f, 44f, 14f, "T", respawn: false, tag: "T");
+        // Tier 3 (center, y=160 px): Green contested GoalZone pedestal G holding Elixir chest (52x18 px, slick surface)
+        AddPxBlock(level, sectorBottomPx, 320f, -1120f, 52f, 18f, "R", SurfaceKind.Slick, respawn: false, tag: "G");
 
-        // Overhead beam C blocking straight center jump into GoalZone G
-        AddBlock(level, by, 16, 12, 8, 1, "C", respawn: false, tag: "C");
-
-        // Low-Friction S4_L & S4_R flanking GoalZone G (GDD §1.4.2)
-        AddBlock(level, by, 5, 13, 6, 1, "S", SurfaceKind.Slick, tag: "S4_L");
-        AddBlock(level, by, 29, 13, 6, 1, "S", SurfaceKind.Slick, tag: "S4_R");
-
-        // Open-sided GoalZone Pedestal G holding Elixir (156x18 px, below 42 px Top HUD & Roof Cap)
-        AddPxBlock(level, sectorBottomPx, 320f, -1136f, 156f, 18f, "R", respawn: false, tag: "G");
-
-        // Roof Cap Ceiling Beam at Y=3 (y = 48..62 px, 14px thick beam keeping top 0..48 clear for Top HUD)
-        AddPxBlock(level, sectorBottomPx, 320f, -1232f, 576f, 14f, "C", respawn: false, tag: "ROOF_CAP");
+        // Tier 4 (top, y=80 px): 2 Yellow Counterplay Ledges flanking high & wide (+80 px above G, 81 px outward gap)
+        AddBlock(level, by, 7.5f, 5.0f, 5.0f, 0.875f, "R", respawn: false, tag: "G_HIGH_L");
+        AddBlock(level, by, 27.5f, 5.0f, 5.0f, 0.875f, "R", respawn: false, tag: "G_HIGH_R");
     }
 
     private static void AddBlock(

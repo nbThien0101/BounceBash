@@ -44,6 +44,7 @@ public partial class Main : Node
         _net.MatchStarted += OnNetMatchStarted;
         _net.Failed += msg => ShowMenu(msg);
         _net.HostLost += () => ShowMenu("Host đã thoát hoặc đóng phòng.");
+        _net.ReturnedToLobby += OnNetReturnedToLobby;
         _net.LobbyChanged += TryAutostart;
 
         if (DebugCapture.Requested) AddChild(new DebugCapture { Name = "DebugCapture" });
@@ -64,6 +65,7 @@ public partial class Main : Node
         {
             case "solo": StartOffline(MatchMode.Solo, 0); break;
             case "pve": StartOffline(MatchMode.Versus, _argBots < 0 ? 1 : _argBots); break;
+            case "local2p": StartLocal2P(_argBots < 0 ? 0 : _argBots); break;
             case "qa_temple": StartTempleQa(); break;
             case "greybox": StartGreybox(_argChunk, _argBots < 0 ? 0 : _argBots); break;
             case "host":
@@ -89,6 +91,15 @@ public partial class Main : Node
             else if (a == "--autopilot") _argAutopilot = true;
             else if (a == "--combo=A") _settings.SelectedCombination = MapCombination.CombinationA;
             else if (a == "--combo=B") _settings.SelectedCombination = MapCombination.CombinationB;
+            else if (a.StartsWith("--bot-diff="))
+            {
+                _settings.SelectedBotDifficulty = v.ToLowerInvariant() switch
+                {
+                    "easy" => BotDifficulty.Easy,
+                    "hard" => BotDifficulty.Hard,
+                    _ => BotDifficulty.Medium,
+                };
+            }
         }
     }
 
@@ -96,9 +107,10 @@ public partial class Main : Node
     {
         _audio.SetMusicForSector(0, false, false);
         var menu = new MainMenu();
-        menu.Setup(_net, _settings, message, _t.LanPort);
+        menu.Setup(_net, _settings, message, _t.LanPort, _t, enableAttractBackdrop: true);
         menu.SoloPressed += () => StartOffline(MatchMode.Solo, 0);
         menu.PvePressed += bots => StartOffline(MatchMode.Versus, bots);
+        menu.Local2PPressed += StartLocal2P;
         menu.TempleQaPressed += StartTempleQa;
         menu.HostPressed += DoHost;
         menu.ResetRoomPressed += DoResetHostRoom;
@@ -110,7 +122,7 @@ public partial class Main : Node
 
     private void DoHost()
     {
-        Error err = _net.Host(_t.LanPort, _settings.LocalGender, _settings.SelectedCombination);
+        Error err = _net.Host(_t.LanPort, _settings.LocalGender, _settings.SelectedCombination, _settings.SelectedBotDifficulty);
         if (err != Error.Ok) { ShowMenu($"Không mở được phòng (cổng {_t.LanPort}): {err}"); return; }
         if (_screen is not MainMenu) ShowMenu("");
         ((MainMenu)_screen!).ShowLobby();
@@ -138,6 +150,18 @@ public partial class Main : Node
         DisplayServer.WindowSetTitle("Bounce Bash — CLIENT");
     }
 
+    private void OnNetReturnedToLobby()
+    {
+        if (_screen is MatchRunner) ShowLobbyScreen();
+    }
+
+    private void ShowLobbyScreen()
+    {
+        ShowMenu("");
+        if (_screen is MainMenu mm) mm.ShowLobby();
+        DisplayServer.WindowSetTitle(_net.IsHost ? "Bounce Bash — HOST" : "Bounce Bash — CLIENT");
+    }
+
     private void TryAutostart()
     {
         if (_argAutostart <= 0 || !_net.IsHost || _screen is MatchRunner) return;
@@ -153,9 +177,26 @@ public partial class Main : Node
             var g = i % 2 == 1 ? CharacterGender.Female : CharacterGender.Male;
             roster[i] = new PlayerSlot($"P{i + 1}", true, g);
         }
-        var setup = new MatchSetup(mode, roster, new long[roster.Length], 0, NetRole.Offline, _argAutopilot, _seed++, _settings.SelectedCombination);
+        var setup = new MatchSetup(mode, roster, new long[roster.Length], 0, NetRole.Offline, _argAutopilot, _seed++, _settings.SelectedCombination, BotDifficulty: _settings.SelectedBotDifficulty);
         _lastOffline = setup;
         StartRunner(setup);
+    }
+
+    private void StartLocal2P(int extraBots)
+    {
+        int bots = Math.Clamp(extraBots, 0, 2);
+        var roster = new PlayerSlot[2 + bots];
+        roster[0] = new PlayerSlot("P1", false, _settings.LocalGender);
+        roster[1] = new PlayerSlot("P2", false, _settings.LocalGender == CharacterGender.Male ? CharacterGender.Female : CharacterGender.Male);
+        for (int i = 2; i < roster.Length; i++)
+        {
+            var g = i % 2 == 1 ? CharacterGender.Female : CharacterGender.Male;
+            roster[i] = new PlayerSlot($"P{i + 1}", true, g);
+        }
+        var setup = new MatchSetup(MatchMode.Versus, roster, new long[roster.Length], 0, NetRole.Offline, _argAutopilot, _seed++, _settings.SelectedCombination, LocalP2Index: 1, BotDifficulty: _settings.SelectedBotDifficulty);
+        _lastOffline = setup;
+        StartRunner(setup);
+        DisplayServer.WindowSetTitle("Bounce Bash — 2 NGƯỜI 1 MÁY");
     }
 
     private void StartTempleQa()
@@ -166,7 +207,7 @@ public partial class Main : Node
             new PlayerSlot("P2", true, CharacterGender.Female),
             new PlayerSlot("P3", true, CharacterGender.Male),
         };
-        var setup = new MatchSetup(MatchMode.Versus, roster, new long[3], 0, NetRole.Offline, _argAutopilot, _seed++, _settings.SelectedCombination, StartInTempleQa: true);
+        var setup = new MatchSetup(MatchMode.Versus, roster, new long[3], 0, NetRole.Offline, _argAutopilot, _seed++, _settings.SelectedCombination, StartInTempleQa: true, BotDifficulty: _settings.SelectedBotDifficulty);
         _lastOffline = setup;
         StartRunner(setup);
     }
@@ -183,13 +224,13 @@ public partial class Main : Node
             var g = i % 2 == 1 ? CharacterGender.Female : CharacterGender.Male;
             roster[i] = new PlayerSlot($"P{i + 1}", true, g);
         }
-        var setup = new MatchSetup(mode, roster, new long[roster.Length], 0, NetRole.Offline, _argAutopilot, _seed++, MapCombination.CombinationA, GreyboxChunkId: chunkId);
+        var setup = new MatchSetup(mode, roster, new long[roster.Length], 0, NetRole.Offline, _argAutopilot, _seed++, MapCombination.CombinationA, GreyboxChunkId: chunkId, BotDifficulty: _settings.SelectedBotDifficulty);
         _lastOffline = setup;
         StartRunner(setup, level);
         DisplayServer.WindowSetTitle($"Bounce Bash — GREYBOX ({chunkId})");
     }
 
-    private void OnNetMatchStarted(long[] slots, CharacterGender[] genders, MapCombination combo, int seed)
+    private void OnNetMatchStarted(long[] slots, CharacterGender[] genders, MapCombination combo, BotDifficulty botDifficulty, int seed)
     {
         var roster = slots.Select((id, i) => new PlayerSlot(
             $"P{i + 1}",
@@ -197,7 +238,7 @@ public partial class Main : Node
             i < genders.Length ? genders[i] : CharacterGender.Male)).ToArray();
         int local = Array.IndexOf(slots, _net.LocalId);
         var role = _net.IsHost ? NetRole.Host : NetRole.Client;
-        StartRunner(new MatchSetup(MatchMode.Versus, roster, slots, local, role, _argAutopilot, seed, combo));
+        StartRunner(new MatchSetup(MatchMode.Versus, roster, slots, local, role, _argAutopilot, seed, combo, BotDifficulty: botDifficulty));
     }
 
     private void StartRunner(MatchSetup setup, LevelData? overrideLevel = null)
@@ -219,12 +260,30 @@ public partial class Main : Node
         runner.Setup(resolvedSetup, level, _t, setup.Role == NetRole.Offline ? null : _net, _audio, _settings);
         runner.RestartRequested += () =>
         {
-            if (setup.Role == NetRole.Host) _net.StartMatch(_seed++);
+            if (setup.Role == NetRole.Host)
+            {
+                if (_net.HasPeerLeftSinceMatchStart || !_net.CanStartMatch)
+                {
+                    string detail = _net.CanStartMatch
+                        ? "Một số người chơi khác đã thoát phòng LAN.\nBấm OK để quay về phòng chờ LAN cập nhật danh sách."
+                        : "Các người chơi khác đã thoát phòng LAN.\nBấm OK để quay về phòng chờ LAN (Chủ phòng).";
+                    runner.ShowPeerLeftPopup("NGƯỜI CHƠI KHÁC ĐÃ THOÁT PHÒNG", detail);
+                }
+                else
+                {
+                    _net.StartMatch(_seed++);
+                }
+            }
             else if (setup.Role == NetRole.Offline && _lastOffline is not null)
             {
                 var nextLevel = _lastOffline.GreyboxChunkId is { Length: > 0 } gid ? ModuleCatalog.BuildGreyboxChunk(gid) : null;
                 StartRunner(_lastOffline with { Seed = _seed++ }, nextLevel);
             }
+        };
+        runner.ReturnToLobbyRequested += () =>
+        {
+            if (_net.IsHost) _net.ReturnToLobby();
+            else ShowLobbyScreen();
         };
         runner.ExitRequested += () => { _net.Leave(); ShowMenu(""); };
         Swap(runner);
@@ -239,7 +298,7 @@ public partial class Main : Node
             else GD.Print("[VERIFY_GODOT OK] " + msg);
         }
 
-        Check(_audio.LoadedStreamCount == 25, $"AudioManager loaded 25/25 WAV streams (actual={_audio.LoadedStreamCount})");
+        Check(_audio.LoadedStreamCount == 31, $"AudioManager loaded all 31 audio streams (actual={_audio.LoadedStreamCount})");
         Check(AudioServer.GetBusIndex(AudioManager.BusMusic) >= 0
            && AudioServer.GetBusIndex(AudioManager.BusSfx) >= 0
            && AudioServer.GetBusIndex(AudioManager.BusVoice) >= 0, "Audio buses Music/SFX/Voice registered");
@@ -248,6 +307,9 @@ public partial class Main : Node
         _audio.SetMusicForSector(1, false, true); Check(_audio.ActiveBgmTrack == BgmTrack.Sector2Mountain, "BGM Sector 2 Mountain");
         _audio.SetMusicForSector(2, false, true); Check(_audio.ActiveBgmTrack == BgmTrack.Sector3Temple, "BGM Sector 3 Temple");
         _audio.SetMusicForSector(2, true, true);  Check(_audio.ActiveBgmTrack == BgmTrack.TemplePeak, "BGM Temple Peak");
+        bool playlistsShuffled = _audio.IsPlaylistShuffled(0) && _audio.IsPlaylistShuffled(1) && _audio.IsPlaylistShuffled(2);
+        Check(_audio.PlaylistTrackCount(0) == 3 && _audio.PlaylistTrackCount(1) == 3 && _audio.PlaylistTrackCount(2) == 3 && _audio.PlaylistTrackCount(3) == 1 && playlistsShuffled,
+            $"Audio playlists populated & shuffled (F={_audio.PlaylistTrackCount(0)}, M={_audio.PlaylistTrackCount(1)}, T={_audio.PlaylistTrackCount(2)}, Peak={_audio.PlaylistTrackCount(3)}, shuffle={playlistsShuffled})");
         _audio.PlayChargePulse(0.5f, true, false);
         _audio.PlayChargePulse(0.6f, true, false);
         Check(_audio.SuppressedSpamCount >= 1, $"Audio cooldown anti-spam active (suppressed={_audio.SuppressedSpamCount})");
@@ -272,6 +334,9 @@ public partial class Main : Node
         var lvlA = ModuleCatalog.BuildTower(MapCombination.CombinationA, 2026, out _);
         var lvlB = ModuleCatalog.BuildTower(MapCombination.CombinationB, 2026, out _);
         Check(lvlA.HeightPx == 3840f && lvlB.HeightPx == 3840f, "Combination A & B build 3840px towers");
+        _audio.SetMapMusic(lvlA, 2560f, false, true);
+        Check(_audio.TargetMixOf(0) > 0f && _audio.TargetMixOf(1) > 0f,
+            $"Theme music crossfade active at Forest->Mountain seam (F={_audio.TargetMixOf(0):0.00}, M={_audio.TargetMixOf(1):0.00})");
 
         var worldProbe = new Node2D { Visible = false };
         AddChild(worldProbe);
@@ -282,7 +347,7 @@ public partial class Main : Node
 
         // T10.1: Audit all 6 Menu screens for OOB, size drift, overlap & text overflow
         var menu = new MainMenu();
-        menu.Setup(_net, _settings, "", _t.LanPort);
+        menu.Setup(_net, _settings, "", _t.LanPort, _t, enableAttractBackdrop: false);
         AddChild(menu);
         var uiIssues = new System.Collections.Generic.List<string>();
         int menuBtnChecks = 0;
@@ -295,8 +360,12 @@ public partial class Main : Node
                 foreach (var combo in new[] { MapCombination.Random, MapCombination.CombinationA, MapCombination.CombinationB })
                 {
                     _net.SetCombination(combo);
-                    menu.ShowScreenByKey(key);
-                    AuditVisibleMenuControls(menu, $"{key}:{combo}", uiIssues, ref menuBtnChecks);
+                    foreach (var diff in new[] { BotDifficulty.Easy, BotDifficulty.Medium, BotDifficulty.Hard })
+                    {
+                        _net.SetBotDifficulty(diff);
+                        menu.ShowScreenByKey(key);
+                        AuditVisibleMenuControls(menu, $"{key}:{combo}:{diff}", uiIssues, ref menuBtnChecks);
+                    }
                 }
                 _net.Leave();
             }
@@ -310,20 +379,99 @@ public partial class Main : Node
         menu.QueueFree();
         Check(uiIssues.Count == 0 && menuBtnChecks > 0, $"T10.1 6 Menu screens ({menuBtnChecks} button checks) clean: {(uiIssues.Count == 0 ? "0 issues" : string.Join(" | ", uiIssues.Take(5)))}");
 
-        // T10.2: Audit HUD Result Overlay (Retry + Menu)
+        // T10.2: Audit HUD Result Overlay (Retry + Menu + Victory Chest Showcase) + DirectionLock 5s
         var hud = new Hud();
         hud.Setup(new[] { new PlayerSlot("P1", false), new PlayerSlot("P2", true) }, 0, _t, true, MapCombination.CombinationA, 1f, canRetry: true);
         AddChild(hud);
-        hud.ShowResult("VICTORY!", "P1 chiến thắng Đền Cổ!", new Color("ffd166"));
+        hud.ShowResult("VICTORY!", "P1 chiến thắng Đền Cổ!", new Color("ffd166"), showVictoryChest: true, winnerIndex: 0, winnerGender: CharacterGender.Female);
+        bool showcaseShown = hud.IsVictoryShowcaseVisible;
         var hudIssues = new System.Collections.Generic.List<string>();
         int hudBtnChecks = 0;
         AuditVisibleMenuControls(hud, "result_overlay", hudIssues, ref hudBtnChecks);
         RemoveChild(hud);
         hud.QueueFree();
-        Check(hudIssues.Count == 0 && hudBtnChecks == 2, $"T10.2 HUD Result Overlay ({hudBtnChecks} buttons) clean: {(hudIssues.Count == 0 ? "0 issues" : string.Join(" | ", hudIssues.Take(5)))}");
+        Check(hudIssues.Count == 0 && hudBtnChecks == 2 && showcaseShown && MathF.Abs(_t.DirectionLockDuration - 5f) < 0.01f,
+            $"T10.2 HUD Result Overlay ({hudBtnChecks} buttons, victoryChest={showcaseShown}, dirLock={_t.DirectionLockDuration}s) clean: {(hudIssues.Count == 0 ? "0 issues" : string.Join(" | ", hudIssues.Take(5)))}");
+
+        // T10.3: Audit HUD Notice Popup (Peer Left -> Confirm -> Return to Lobby)
+        var noticeHud = new Hud();
+        noticeHud.Setup(new[] { new PlayerSlot("P1", false), new PlayerSlot("P2", false) }, 0, _t, true, MapCombination.CombinationA, 1f, canRetry: true);
+        AddChild(noticeHud);
+        bool noticeConfirmed = false;
+        noticeHud.NoticeConfirmed += () => noticeConfirmed = true;
+        noticeHud.ShowNoticePopup("NGƯỜI CHƠI KHÁC ĐÃ THOÁT PHÒNG", "Các người chơi khác đã thoát phòng LAN.\nBấm OK để quay về phòng chờ LAN (Chủ phòng).");
+        var noticeIssues = new System.Collections.Generic.List<string>();
+        int noticeBtnChecks = 0;
+        AuditVisibleMenuControls(noticeHud, "notice_popup", noticeIssues, ref noticeBtnChecks);
+        noticeHud.ConfirmNotice();
+        bool noticeClosed = !noticeHud.IsNoticeVisible;
+        RemoveChild(noticeHud);
+        noticeHud.QueueFree();
+        Check(noticeIssues.Count == 0 && noticeBtnChecks == 1 && noticeConfirmed && noticeClosed,
+            $"T10.3 HUD Notice Popup ({noticeBtnChecks} button, confirmed={noticeConfirmed}, closed={noticeClosed}) clean: {(noticeIssues.Count == 0 ? "0 issues" : string.Join(" | ", noticeIssues.Take(5)))}");
+
+        // T10.4: LAN Host tracks peer departure & returns cleanly to waiting lobby
+        Error hostErr = _net.Host(_t.LanPort + 13, _settings.LocalGender, MapCombination.CombinationA);
+        Check(hostErr == Error.Ok, $"T10.4 LAN Host created for disconnect verification ({hostErr})");
+        _net.Slots.Add(9999);
+        _net.Genders.Add(CharacterGender.Female);
+        _net.SimulateMatchActiveForVerify();
+        _net.HandlePeerDisconnected(9999);
+        bool detectedLeft = _net.HasPeerLeftSinceMatchStart && _net.Slots.Count == 1 && !_net.CanStartMatch;
+        bool returnedLobby = false;
+        void OnVerifyReturned() => returnedLobby = true;
+        _net.ReturnedToLobby += OnVerifyReturned;
+        _net.ReturnToLobby();
+        _net.ReturnedToLobby -= OnVerifyReturned;
+        bool lobbyReadyAfterReturn = returnedLobby && !_net.HasPeerLeftSinceMatchStart && _net.IsHost && _net.IsOnline;
+        _net.Leave();
+        Check(detectedLeft && lobbyReadyAfterReturn, $"T10.4 LAN Host peer-left detected ({detectedLeft}) & returned to waiting lobby ({lobbyReadyAfterReturn})");
+
+        // T10.5: Split-keyboard 2-player local input actions & MatchRunner mounting
+        bool hasSplitActions = InputMap.HasAction(InputSetup.P1MoveLeft)
+                            && InputMap.HasAction(InputSetup.P1MoveRight)
+                            && InputMap.HasAction(InputSetup.P1Jump)
+                            && InputMap.HasAction(InputSetup.P2MoveLeft)
+                            && InputMap.HasAction(InputSetup.P2MoveRight)
+                            && InputMap.HasAction(InputSetup.P2Jump)
+                            && !InputMap.HasAction("cancel");
+        StartLocal2P(0);
+        bool mounted2P = _screen is MatchRunner;
+        Check(hasSplitActions && mounted2P, $"T10.5 Split-keyboard 2P local actions registered ({hasSplitActions}) & MatchRunner mounts ({mounted2P})");
+
+        // T10.6: Live Menu attract backdrop cycles Forest -> Mountain -> Temple with jump guides hidden
+        var attract = new MenuAttractBackdrop();
+        attract.Setup(_t);
+        AddChild(attract);
+        bool initForest = attract.CurrentTheme == SectorTheme.Forest;
+        int botCount = attract.BotViewCount;
+        bool botsNoGuide = botCount == 3 && attract.AllViewsHideJumpGuide;
+        attract.AdvanceThemeImmediateForVerify();
+        bool nextMountain = attract.CurrentTheme == SectorTheme.Mountain;
+        attract.AdvanceThemeImmediateForVerify();
+        bool nextTemple = attract.CurrentTheme == SectorTheme.Temple;
+        RemoveChild(attract);
+        attract.QueueFree();
+        Check(initForest && botsNoGuide && nextMountain && nextTemple,
+            $"T10.6 MenuAttractBackdrop cycles themes (Forest->Mountain->Temple) & hides jump guides (bots={botCount}, hidden={botsNoGuide})");
 
         StartOffline(MatchMode.Versus, 3);
         Check(_screen is MatchRunner, "MatchRunner mounts PvE Versus 4-player match cleanly");
+
+        // T10.7: Victory sequence opens chest first -> winner holds Elixir -> then shows result popup alert
+        if (_screen is MatchRunner verifyRunner)
+        {
+            verifyRunner.BeginWinSequenceForVerify(0);
+            verifyRunner.AdvanceVictorySequenceForVerify(0.3f);
+            bool stage1OpenOnly = verifyRunner.IsVictorySequenceActive && !verifyRunner.IsWinnerHoldingElixir && !verifyRunner.IsResultOverlayVisible;
+            verifyRunner.AdvanceVictorySequenceForVerify(1.2f);
+            bool stage2HoldBeforePopup = verifyRunner.IsVictorySequenceActive && verifyRunner.IsWinnerHoldingElixir && !verifyRunner.IsResultOverlayVisible;
+            verifyRunner.AdvanceVictorySequenceForVerify(1.1f);
+            bool stage3PopupAfterHold = !verifyRunner.IsVictorySequenceActive && verifyRunner.IsWinnerHoldingElixir && verifyRunner.IsResultOverlayVisible;
+            Check(stage1OpenOnly && stage2HoldBeforePopup && stage3PopupAfterHold,
+                $"T10.7 Victory sequence staged cleanly (openChest={stage1OpenOnly}, holdElixir={stage2HoldBeforePopup}, showPopup={stage3PopupAfterHold})");
+        }
+
         CallDeferred(nameof(FinishGodotVerify), ok);
     }
 

@@ -56,6 +56,15 @@ public sealed class NavGraph
         float hw = tuning.ColliderWidth / 2f;
         int maxTicks = g.MaxChargeTicks;
         int blockCount = terrain.Blocks.Count;
+        bool hasSlick = false;
+        for (int i = 0; i < blockCount; i++)
+        {
+            if (terrain.Blocks[i].Standable && terrain.Blocks[i].Surface == SurfaceKind.Slick)
+            {
+                hasSlick = true;
+                break;
+            }
+        }
         var perBlock = new List<(int To, Launch Launch)>?[blockCount];
 
         Parallel.For(0, blockCount, from =>
@@ -69,9 +78,17 @@ public sealed class NavGraph
                 foreach (int dir in new[] { -1, 1 })
                 for (int n = 1; n <= maxTicks; n++)
                 {
-                    int to = SimulateLanding(terrain, tuning, dt, new Vector2(x, b.Top), dir, n, maxDropPx: 440f);
-                    if (to < 0 || to == from || !terrain.Blocks[to].Standable) continue;
-                    local.Add((to, new Launch(x, dir, n)));
+                    var feet = new Vector2(x, b.Top);
+                    int to = SimulateLanding(terrain, tuning, dt, feet, dir, n, maxDropPx: 440f);
+                    if (to >= 0 && to != from && terrain.Blocks[to].Standable)
+                        local.Add((to, new Launch(x, dir, n)));
+
+                    if (hasSlick)
+                    {
+                        int braked = SimulateLandingCore(terrain, tuning, dt, feet, dir, n, 240, 440f, slickBrake: true);
+                        if (braked >= 0 && braked != from && braked != to && terrain.Blocks[braked].Standable)
+                            local.Add((braked, new Launch(x, dir, n)));
+                    }
                 }
             }
             if (local.Count > 0) perBlock[from] = local;
@@ -111,7 +128,19 @@ public sealed class NavGraph
         int dir,
         int chargeTicks,
         int maxAirTicks = 240,
-        float maxDropPx = float.PositiveInfinity)
+        float maxDropPx = float.PositiveInfinity) =>
+        SimulateLandingCore(terrain, tuning, dt, feet, dir, chargeTicks, maxAirTicks, maxDropPx, slickBrake: false);
+
+    private static int SimulateLandingCore(
+        Terrain terrain,
+        Tuning tuning,
+        float dt,
+        Vector2 feet,
+        int dir,
+        int chargeTicks,
+        int maxAirTicks,
+        float maxDropPx,
+        bool slickBrake)
     {
         if (chargeTicks < 1) return -1;
         float hw = tuning.ColliderWidth / 2f;
@@ -140,8 +169,21 @@ public sealed class NavGraph
         {
             if (grounded)
             {
-                float decel = surface == SurfaceKind.Slick ? tuning.SlickDeceleration : tuning.GroundDeceleration;
-                v.X = MathF.Sign(v.X) * MathF.Max(0f, MathF.Abs(v.X) - decel * dt);
+                if (slickBrake && surface == SurfaceKind.Slick && groundBlock >= 0 && MathF.Abs(v.X) >= 12f)
+                {
+                    Block gb = terrain.Blocks[groundBlock];
+                    float stopDist = (v.X * v.X) / (2f * tuning.SlickDeceleration);
+                    float predictedX = p.X + MathF.Sign(v.X) * stopDist;
+                    if (predictedX < gb.Left + 2f || predictedX > gb.Right - 2f)
+                        v.X = -MathF.Sign(v.X) * tuning.WalkSpeed;
+                    else
+                        v.X = MathF.Sign(v.X) * MathF.Max(0f, MathF.Abs(v.X) - tuning.SlickDeceleration * dt);
+                }
+                else
+                {
+                    float decel = surface == SurfaceKind.Slick ? tuning.SlickDeceleration : tuning.GroundDeceleration;
+                    v.X = MathF.Sign(v.X) * MathF.Max(0f, MathF.Abs(v.X) - decel * dt);
+                }
             }
 
             StepJumpBody(terrain, tuning, dt, hw, h, ref p, ref v, ref grounded, ref groundBlock, ref surface);
